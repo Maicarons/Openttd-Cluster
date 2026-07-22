@@ -143,13 +143,13 @@ jobs:
           rm -f bundles/*.sha256
           mkdir -p "$GITHUB_WORKSPACE/dist"
           package="$(ls bundles/*.zip | head -n 1)"
-          cp "$package" "$GITHUB_WORKSPACE/dist/otc-jgrpp-0.73.0-windows-x86_64.zip"
+          cp "$package" "$GITHUB_WORKSPACE/dist/openttd-jgrpp-0.73.0-otc-0.3.0-windows-x86_64.zip"
 
       - name: Upload patched JGRPP artifact
         uses: actions/upload-artifact@v4
         with:
-          name: otc-jgrpp-0.73.0-windows-x86_64.zip
-          path: dist/otc-jgrpp-0.73.0-windows-x86_64.zip
+          name: openttd-jgrpp-0.73.0-otc-0.3.0-windows-x86_64.zip
+          path: dist/openttd-jgrpp-0.73.0-otc-0.3.0-windows-x86_64.zip
           if-no-files-found: error
 
   publish:

@@ -2,7 +2,7 @@
 //! Serves a compact binary header plus optional NetworkGameInfo-shaped payload bytes.
 
 use anyhow::Result;
-use otc_constants::{NETWORK_DEFAULT_PORT, NETWORK_GAME_INFO_VERSION};
+use otc_constants::{NETWORK_DEFAULT_PORT, NETWORK_GAME_INFO_VERSION, OTC_NETWORK_REVISION};
 use parking_lot::Mutex;
 use serde::Serialize;
 use std::net::SocketAddr;
@@ -25,7 +25,7 @@ impl Default for GameInfo {
     fn default() -> Self {
         Self {
             name: "OpenTTD Cluster".into(),
-            revision: "otc-0.3.0".into(),
+            revision: OTC_NETWORK_REVISION.into(),
             clients: 0,
             max_clients: 25,
             map_width: 256,
@@ -125,7 +125,7 @@ mod tests {
             bind,
             GameInfo {
                 name: "test".into(),
-                revision: "otc-0.3.0".into(),
+                revision: OTC_NETWORK_REVISION.into(),
                 clients: 0,
                 max_clients: 25,
                 map_width: 256,

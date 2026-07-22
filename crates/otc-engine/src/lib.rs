@@ -5,7 +5,7 @@ use bytes::Bytes;
 use chrono::Utc;
 use otc_admin_server::{AdminConfig, AdminServer};
 use otc_cluster::{ClusterNode, NodeInfo, WorldInfo};
-use otc_constants::{NETWORK_ADMIN_PORT, NETWORK_DEFAULT_PORT};
+use otc_constants::{NETWORK_ADMIN_PORT, NETWORK_DEFAULT_PORT, OTC_NETWORK_REVISION};
 use otc_game_server::{GameServer, GameServerConfig, MockSim, SimBackend, SimMapError};
 use otc_jgrpp_bridge::JgrppSnapshotReader;
 use otc_metrics::Metrics;
@@ -266,13 +266,13 @@ impl OtcEngine {
             bind: admin_bind,
             password: cfg.admin_password.clone(),
             server_name: cfg.server_name.clone(),
-            revision: "otc-0.3.0".into(),
+            revision: OTC_NETWORK_REVISION.into(),
             metrics: Some(metrics.clone()),
         }));
 
         let game_info = Arc::new(Mutex::new(GameInfo {
             name: cfg.server_name.clone(),
-            revision: "otc-0.3.0".into(),
+            revision: OTC_NETWORK_REVISION.into(),
             clients: 0,
             max_clients: cfg.max_clients,
             map_width: 256,
@@ -495,7 +495,7 @@ impl OtcEngine {
                 instance_id: cfg.instance_id,
                 world_id,
                 server_name: cfg.server_name.clone(),
-                revision: "otc-0.3.0".into(),
+                revision: OTC_NETWORK_REVISION.into(),
                 game_port: cfg.game_port,
                 admin_port: cfg.admin_port,
                 max_clients: cfg.max_clients,

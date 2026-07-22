@@ -1,7 +1,7 @@
 //! OpenTTD admin port server (NETWORK_GAME_ADMIN_VERSION = 3).
 
 use anyhow::Result;
-use otc_constants::NETWORK_ADMIN_PORT;
+use otc_constants::{NETWORK_ADMIN_PORT, OTC_NETWORK_REVISION};
 use otc_metrics::Metrics;
 use otc_proto_admin::{
     build_rcon_end, build_rcon_result, build_server_protocol, build_server_welcome,
@@ -28,7 +28,7 @@ impl Default for AdminConfig {
             bind: SocketAddr::from(([0, 0, 0, 0], NETWORK_ADMIN_PORT)),
             password: "otc-admin".into(),
             server_name: "OpenTTD Cluster".into(),
-            revision: "otc-0.3.0".into(),
+            revision: OTC_NETWORK_REVISION.into(),
             metrics: None,
         }
     }

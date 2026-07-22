@@ -1,0 +1,15 @@
+diff --git a/cmake/scripts/FindVersion.cmake b/cmake/scripts/FindVersion.cmake
+index 780af48475..ea7b3b6 100644
+--- a/cmake/scripts/FindVersion.cmake
++++ b/cmake/scripts/FindVersion.cmake
+@@ -169,8 +169,8 @@ else()
+     set(REV_ISSTABLETAG 0)
+ endif()
+ 
+-string(REGEX MATCH "^jgrpp-[0-9]+(\.[0-9]+)?(\.[0-9]+)?" REV_RELEASE "${REV_RELEASE}")
+-string(REPLACE "jgrpp-" "" REV_RELEASE "${REV_RELEASE}")
++string(REGEX MATCH "^(openttd-)?jgrpp-[0-9]+(\.[0-9]+)?(\.[0-9]+)?" REV_RELEASE "${REV_RELEASE}")
++string(REGEX REPLACE "^(openttd-)?jgrpp-" "" REV_RELEASE "${REV_RELEASE}")
+ 
+ # Extract REV_YEAR and REV_DATE from REV_ISODATE
+ string(SUBSTRING "${REV_ISODATE}" 0 4 REV_YEAR)

@@ -1,5 +1,6 @@
 //! C ABI for linking into OpenTTD.
 
+use otc_constants::OTC_NETWORK_REVISION;
 #[cfg(feature = "native-jgrpp")]
 use otc_engine::SimulationBackend;
 use otc_engine::{EngineConfig, OtcEngine};
@@ -14,7 +15,7 @@ static LAST_PROM: Mutex<Option<CString>> = Mutex::new(None);
 
 fn version_cstr() -> &'static CStr {
     VERSION
-        .get_or_init(|| CString::new("otc-0.3.0").unwrap())
+        .get_or_init(|| CString::new(OTC_NETWORK_REVISION).unwrap())
         .as_c_str()
 }
 

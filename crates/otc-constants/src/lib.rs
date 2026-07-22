@@ -2,7 +2,9 @@
 
 pub const NETWORK_DEFAULT_PORT: u16 = 3979;
 pub const OTC_PROTOCOL_MAJOR: u16 = 0;
-pub const OTC_NETWORK_REVISION: &str = "otc-0.3.0";
+pub const JGRPP_NETWORK_REVISION: &str = "jgrpp-0.73.0";
+pub const OTC_PROTOCOL_REVISION: &str = "otc-0.3.0";
+pub const OTC_NETWORK_REVISION: &str = "openttd-jgrpp-0.73.0-otc-0.3.0";
 pub const NETWORK_ADMIN_PORT: u16 = 3977;
 pub const NETWORK_COORDINATOR_SERVER_PORT: u16 = 3976;
 pub const NETWORK_CONTENT_SERVER_PORT: u16 = 3978;
@@ -33,7 +35,10 @@ pub const PACKET_TYPE_BYTES: usize = 1;
 pub const PACKET_HEADER_BYTES: usize = PACKET_SIZE_BYTES + PACKET_TYPE_BYTES;
 
 pub fn is_supported_otc_revision(revision: &str) -> bool {
-    let Some(version) = revision.strip_prefix("otc-") else {
+    let Some(version) = revision
+        .strip_prefix("otc-")
+        .or_else(|| revision.rsplit_once("-otc-").map(|(_, version)| version))
+    else {
         return false;
     };
 
@@ -68,6 +73,8 @@ mod tests {
 
     #[test]
     fn accepts_supported_otc_revision() {
+        assert_eq!(OTC_NETWORK_REVISION, "openttd-jgrpp-0.73.0-otc-0.3.0");
+        assert!(is_supported_otc_revision("openttd-jgrpp-0.73.0-otc-0.3.0"));
         assert!(is_supported_otc_revision("otc-0.3.0"));
     }
 
