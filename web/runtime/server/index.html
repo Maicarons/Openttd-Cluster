@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OTC 服务器详情</title>
+  <link rel="stylesheet" href="/ui/static/vendor/layui/css/layui.css">
+  <link rel="stylesheet" href="/ui/static/otc-ui.css">
+</head>
+<body class="otc-body">
+  <div class="otc-shell">
+    <header class="otc-topbar">
+      <div class="otc-brand">
+        <div class="otc-mark">OTC</div>
+        <div>
+          <h1 class="otc-title" id="serverName">OpenTTD Cluster</h1>
+          <p class="otc-subtitle">服务器详情 · 在线玩家 · 地图信息</p>
+        </div>
+      </div>
+      <div>
+        <span id="liveState" class="otc-status-ok">连接中</span>
+        <button class="layui-btn layui-btn-primary layui-btn-sm" id="refreshBtn">刷新</button>
+      </div>
+    </header>
+
+    <main class="otc-main">
+      <section class="otc-grid stats">
+        <div class="otc-panel otc-stat">
+          <div class="label">在线玩家</div>
+          <div class="value" id="playersValue">-</div>
+          <div class="hint" id="playersHint">等待数据</div>
+        </div>
+        <div class="otc-panel otc-stat">
+          <div class="label">服务器帧</div>
+          <div class="value" id="frameValue">-</div>
+          <div class="hint">由 OTC 运行时提供</div>
+        </div>
+        <div class="otc-panel otc-stat">
+          <div class="label">地图大小</div>
+          <div class="value" id="mapSizeValue">-</div>
+          <div class="hint" id="mapTypeValue">未知地形</div>
+        </div>
+        <div class="otc-panel otc-stat">
+          <div class="label">网络吞吐</div>
+          <div class="value" id="bytesValue">-</div>
+          <div class="hint">发送字节数</div>
+        </div>
+      </section>
+
+      <section class="otc-grid two" style="margin-top:14px">
+        <div class="otc-panel">
+          <h2>地图信息</h2>
+          <div class="otc-map"></div>
+          <dl class="otc-kv" style="margin-top:14px">
+            <dt>日期</dt><dd id="calendarValue">-</dd>
+            <dt>游戏脚本</dt><dd id="scriptValue">-</dd>
+            <dt>NewGRF 数量</dt><dd id="grfValue">-</dd>
+          </dl>
+        </div>
+        <div class="otc-panel">
+          <h2>服务器信息</h2>
+          <dl class="otc-kv">
+            <dt>Revision</dt><dd id="revisionValue">-</dd>
+            <dt>游戏端口</dt><dd id="gamePortValue">-</dd>
+            <dt>管理端口</dt><dd id="adminPortValue">-</dd>
+            <dt>是否有密码</dt><dd id="passwordValue">-</dd>
+            <dt>集群状态</dt><dd id="clusterValue">-</dd>
+            <dt>连接数累计</dt><dd id="acceptedValue">-</dd>
+            <dt>发图次数</dt><dd id="mapsSentValue">-</dd>
+            <dt>命令数</dt><dd id="commandsValue">-</dd>
+          </dl>
+        </div>
+      </section>
+
+      <section class="otc-panel" style="margin-top:14px">
+        <h2>在线玩家</h2>
+        <table id="playersTable" lay-filter="playersTable"></table>
+      </section>
+    </main>
+  </div>
+
+  <script src="/ui/static/vendor/layui/layui.js"></script>
+  <script src="/ui/static/otc-api.js"></script>
+  <script>
+    layui.use(["table", "layer"], function () {
+      const table = layui.table;
+      const layer = layui.layer;
+
+      table.render({
+        elem: "#playersTable",
+        data: [],
+        page: false,
+        cols: [[
+          { field: "id", title: "ID", width: 90, sort: true },
+          { field: "name", title: "玩家名", minWidth: 160 },
+          { field: "peer", title: "地址", minWidth: 180 },
+          { field: "company", title: "公司", width: 100, templet: d => d.company == null ? "旁观/未知" : d.company },
+          { field: "status", title: "状态", width: 130 },
+          { field: "encrypted", title: "加密", width: 90, templet: d => d.encrypted ? "是" : "否" },
+          { field: "connected_at", title: "连接时间", minWidth: 190 }
+        ]]
+      });
+
+      function fmtBytes(value) {
+        if (value > 1024 * 1024) return (value / 1024 / 1024).toFixed(1) + " MB";
+        if (value > 1024) return (value / 1024).toFixed(1) + " KB";
+        return String(value || 0) + " B";
+      }
+
+      async function refresh() {
+        try {
+          const [server, players, map] = await Promise.all([
+            OtcApi.publicServer(),
+            OtcApi.publicPlayers(),
+            OtcApi.publicMap()
+          ]);
+          document.getElementById("liveState").textContent = "在线";
+          document.getElementById("liveState").className = "otc-status-ok";
+          document.getElementById("serverName").textContent = server.name;
+          document.getElementById("playersValue").textContent = server.clients_on + "/" + server.clients_max;
+          document.getElementById("playersHint").textContent = "上限 " + server.max_clients;
+          document.getElementById("frameValue").textContent = server.frame;
+          document.getElementById("mapSizeValue").textContent = map.map_width + "x" + map.map_height;
+          document.getElementById("mapTypeValue").textContent = map.landscape;
+          document.getElementById("bytesValue").textContent = fmtBytes(server.metrics.bytes_tx);
+          document.getElementById("calendarValue").textContent = map.calendar_date;
+          document.getElementById("scriptValue").textContent = map.gamescript_name || "未启用";
+          document.getElementById("grfValue").textContent = map.newgrfs.length;
+          document.getElementById("revisionValue").textContent = server.revision;
+          document.getElementById("gamePortValue").textContent = server.game_port;
+          document.getElementById("adminPortValue").textContent = server.admin_port;
+          document.getElementById("passwordValue").textContent = server.passworded ? "是" : "否";
+          document.getElementById("clusterValue").textContent = server.cluster_enabled ? "启用" : "未启用";
+          document.getElementById("acceptedValue").textContent = server.metrics.connections_accepted;
+          document.getElementById("mapsSentValue").textContent = server.metrics.maps_sent;
+          document.getElementById("commandsValue").textContent = server.metrics.commands;
+          table.reload("playersTable", { data: players.players });
+        } catch (error) {
+          document.getElementById("liveState").textContent = "离线";
+          document.getElementById("liveState").className = "otc-status-bad";
+          layer.msg(error.message || "刷新失败", { icon: 2 });
+        }
+      }
+
+      document.getElementById("refreshBtn").addEventListener("click", refresh);
+      refresh();
+      setInterval(refresh, 5000);
+    });
+  </script>
+</body>
+</html>

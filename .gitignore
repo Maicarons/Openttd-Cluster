@@ -5,6 +5,7 @@
 .codex/
 .learnings/
 .mimocode/
+.superpowers/
 .idea/
 .vscode/
 *.swp
@@ -18,7 +19,7 @@ saves/
 *.sav
 .DS_Store
 Cargo.lock.bak
-.vitepress/
+/.vitepress/
 docs/.vitepress/dist/
 docs/.vitepress/cache/
 docs/node_modules/

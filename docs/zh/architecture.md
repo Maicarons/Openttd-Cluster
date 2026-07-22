@@ -1,21 +1,47 @@
 # 架构
 
-```text
-openttd executable
-├── C++ OpenTTD/JGRPP sim (DoCommand, saveload, map)
-└── Rust staticlib / runtime
-    ├── otc-game-server   TCP game protocol
-    ├── otc-admin-server  admin v3
-    ├── otc-udp-query     discovery
-    ├── otc-cluster       multi-node directory
-    ├── otc-storage       snapshots
-    └── otc-metrics       /metrics HTTP
-```
+这一页解释运行时是怎么分层的。
 
-当前的分层目标是：
+## OTC 是什么
 
-- 仿真仍留在 C++。
-- Rust 负责网络、会话状态机、管理端、集群控制面和指标。
-- `otc-engine` 负责把这些 crate 组装成可运行运行时。
+OTC 是围绕 JGRPP 游戏模拟层的一层 Rust 服务器运行时。
 
-更多边界说明请看英文版 [architecture](../architecture) 和 `plan.md`。
+- Rust 负责服务端工作：网络、管理端口、指标、存储和集群服务。
+- C++ 保留权威模拟：地图状态、命令、存档/读档和游戏规则。
+- 中间有一层很小的桥，把两边放在同一个进程里连起来。
+
+## 为什么要这样分
+
+游戏模拟很稳定，而且和规则绑得很紧。先重写它不是划算的做法。
+
+保留这个分层有三个实际好处：
+
+- 服务器层可以单独变化，不会轻易改坏游戏规则；
+- 网络和运维逻辑可以单独测试；
+- 以后加多节点或集群能力时，不需要先搬走整个游戏。
+
+## 用户会看到什么
+
+集成主程序可以同时暴露三个端口：
+
+- 原生 JGRPP 游戏端口；
+- OTC 游戏端口；
+- OTC 管理端口。
+
+也就是说，同一个可执行文件既可以在一个端口上表现得像普通 JGRPP 服务器，也可以在另一个端口上表现得像 OTC 服务器。
+
+## 数据流
+
+1. 客户端连到 OTC 游戏端口。
+2. Rust 处理握手和会话状态。
+3. 需要权威游戏数据时，Rust 向 C++ 侧发请求。
+4. C++ 在主游戏线程上执行模拟工作。
+5. Rust 再把结果发回客户端。
+
+## 这不是啥
+
+- 不是把整个游戏引擎全量重写；
+- 不是前面挂一个代理转发到另一个独立服务器；
+- 也不是已经把模拟工作搬出 C++ 的集群系统。
+
+想看边界细节，继续看 [FFI](./ffi) 和 [服务器状态机](./server-state-machine)。

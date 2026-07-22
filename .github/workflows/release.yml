@@ -1,0 +1,172 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  standalone:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            package_name: otc-standalone-windows-x86_64.zip
+            shell: pwsh
+          - os: ubuntu-24.04
+            package_name: otc-standalone-linux-x86_64.tar.gz
+            shell: bash
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release binary
+        run: cargo build --locked --release -p otc-standalone
+
+      - name: Package Windows standalone server
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dist = "dist\otc-standalone-windows-x86_64"
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item "target\release\otc-standalone.exe" $dist
+          Copy-Item "README.md" $dist
+          Copy-Item "COPYING.md" $dist
+          Compress-Archive -Path "$dist\*" -DestinationPath "dist\otc-standalone-windows-x86_64.zip" -Force
+
+      - name: Package Linux standalone server
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dist="dist/otc-standalone-linux-x86_64"
+          mkdir -p "$dist"
+          cp target/release/otc-standalone "$dist/"
+          cp README.md "$dist/"
+          cp COPYING.md "$dist/"
+          tar -C dist -czf dist/otc-standalone-linux-x86_64.tar.gz otc-standalone-linux-x86_64
+
+      - name: Upload packaged artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.package_name }}
+          path: dist/${{ matrix.package_name }}
+          if-no-files-found: error
+
+  jgrpp-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout OTC
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Enable Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup vcpkg
+        id: vcpkg
+        uses: OpenTTD/actions/setup-vcpkg@v6
+
+      - name: Install MSVC problem matcher
+        uses: ammaraskar/msvc-problem-matcher@master
+
+      - name: Clone JGRPP baseline
+        shell: pwsh
+        run: |
+          git clone https://github.com/JGRennison/OpenTTD-patches.git refs/jgrpp
+          git -C refs/jgrpp fetch --tags origin
+
+      - name: Apply OTC JGRPP patches
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File scripts/prepare_jgrpp_otc_client.ps1 -Source refs/jgrpp -Destination target/jgrpp-otc-client
+
+      - name: Configure MSVC for host tools
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build JGRPP host tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p target/jgrpp-host-tools
+          cd target/jgrpp-host-tools
+          cmake "$GITHUB_WORKSPACE/target/jgrpp-otc-client" \
+            -GNinja \
+            -DOPTION_TOOLS_ONLY=ON \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build . --target tools
+
+      - name: Configure MSVC for x64 package
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build patched JGRPP client/server
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p target/jgrpp-otc-client-build
+          cd target/jgrpp-otc-client-build
+          cmake "$GITHUB_WORKSPACE/target/jgrpp-otc-client" \
+            -GNinja \
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static \
+            -DCMAKE_TOOLCHAIN_FILE="${{ steps.vcpkg.outputs.vcpkg-cmake }}" \
+            -DHOST_BINARY_DIR="$GITHUB_WORKSPACE/target/jgrpp-host-tools" \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DOPTION_USE_NSIS=OFF \
+            -DOTC_SERVER=ON \
+            -DOTC_ROOT="$GITHUB_WORKSPACE"
+          cmake --build . --target openttd
+
+      - name: Package patched JGRPP client/server
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd target/jgrpp-otc-client-build
+          cpack -G ZIP
+          rm -f bundles/*.sha256
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          package="$(ls bundles/*.zip | head -n 1)"
+          cp "$package" "$GITHUB_WORKSPACE/dist/otc-jgrpp-0.73.0-windows-x86_64.zip"
+
+      - name: Upload patched JGRPP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: otc-jgrpp-0.73.0-windows-x86_64.zip
+          path: dist/otc-jgrpp-0.73.0-windows-x86_64.zip
+          if-no-files-found: error
+
+  publish:
+    needs:
+      - standalone
+      - jgrpp-windows
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/**/*.*
+          generate_release_notes: true
+          fail_on_unmatched_files: true

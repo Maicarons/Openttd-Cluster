@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="OpenTTD Cluster">
+  <rect width="64" height="64" rx="8" fill="#10231f"/>
+  <path d="M10 42h44v8H10z" fill="#f0b35a"/>
+  <path d="M15 18h34l7 18H8z" fill="#d7e4dc"/>
+  <path d="M21 24h8v8h-8zm14 0h8v8h-8z" fill="#10231f"/>
+  <path d="M16 46h8m8 0h8m8 0h8" stroke="#10231f" stroke-width="3" stroke-linecap="round"/>
+</svg>

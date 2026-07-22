@@ -1,51 +1,56 @@
-﻿# FFI thread model
+# FFI Boundary
 
-- C++ simulation: single main thread
-- Rust network: tokio multi-thread runtime inside `OtcEngine`
-- `otc_server_on_frame` / `otc_server_poll`: safe to call from main thread
-- Nested runtimes: engine uses `block_on_safe` so tests under `#[tokio::test]` work
-- Future command callbacks from Rust to C++ must enqueue to main thread
+FFI means "foreign function interface". In this project, it is the small C-style bridge that lets the C++ game executable call into Rust, and lets Rust ask the C++ game code to do work on the main simulation thread.
 
-## ABI (`cpp-bridge/otc_ffi.h`)
+## Why there is a bridge at all
 
-| Symbol | Purpose |
-|--------|---------|
-| `otc_init_logging` | tracing filter |
-| `otc_server_init` | start game+admin (mock join flag) |
-| `otc_server_init_ex` | + metrics port, cluster, snapshot dir |
-| `otc_server_on_frame` | advance frame / commit commands |
-| `otc_server_poll` | reserved drain hook |
-| `otc_server_active_clients` | concurrent clients |
-| `otc_server_frame` | current frame counter |
-| `otc_server_metrics_prometheus` | NUL-terminated text (valid until next call) |
-| `otc_server_snapshot_now` | write snapshot if store configured |
-| `otc_server_shutdown` | stop services |
-| `otc_version` | `"otc-0.3.0"` |
+The game logic already exists in C++ and is deeply tied to the original OpenTTD/JGRPP code.
+Rust is better suited for the network server, admin port, metrics, and later cluster control.
 
-Headers: `cpp-bridge/otc_ffi.h`  
-CMake: `cpp-bridge/cmake/OtcServer.cmake` with `-DOTC_SERVER=ON`
+The bridge lets both sides work together without merging them into one giant file.
+
+## Simple rule
+
+- C++ keeps the game truth.
+- Rust keeps the server truth.
+- The bridge moves data between them.
+
+## Thread model
+
+This is the part that matters most:
+
+- C++ simulation stays on one main game thread.
+- Rust networking may use multiple Tokio worker threads.
+- Rust must not call gameplay functions directly from a worker thread.
+- If Rust wants something from the game, it hands it to the C++ main thread first.
+
+That rule keeps the game state from being corrupted by concurrent access.
+
+## What the bridge exposes
+
+The bridge provides simple functions for:
+
+- starting and stopping the Rust runtime;
+- advancing the runtime once per game tick;
+- asking for the number of active clients;
+- reading metrics;
+- starting the native JGRPP-linked OTC host path.
 
 ## Native JGRPP mode
 
-The normal Rust workspace and `otc-standalone` use `MockSim`. This keeps
-development and protocol tests independent of a JGRPP executable.
+When the patched JGRPP host is built with `native-jgrpp`, the Rust runtime uses the real game-side bridge for:
 
-When linking into the patched JGRPP 0.73.0 host, build `otc-ffi` with the
-`native-jgrpp` feature:
+- map snapshots;
+- raw client command delivery;
+- main-thread command execution.
 
-```powershell
-cargo build -p otc-ffi --release --features native-jgrpp
-```
+This is what makes the integrated host behave like a real game server instead of a mock.
 
-In that build, both `otc_server_init` and `otc_server_init_ex` select
-`SimulationBackend::NativeJgrpp` unconditionally. The `mock_join` C argument
-continues to control only whether crypto is skipped for development; it cannot
-select `MockSim`. Every map request asks the patched JGRPP main-thread bridge
-for a fresh network-save and sends only a previously published bridge snapshot.
-Before the first stable snapshot exists, OTC sends the standard
-`ServerError(General)` response and never sends mock map bytes. The client may
-retry after JGRPP's next `GameLoop()` has serviced the request.
+## What to remember
 
-`cargo check -p otc-ffi --features native-jgrpp` verifies the feature boundary
-without requiring the native JGRPP symbols. A final linked executable must
-include the JGRPP patch described in `docs/jgrpp-sim-bridge.md`.
+If you only remember one thing, remember this:
+
+The bridge is there to keep Rust and C++ in one process while still respecting the game's single-thread simulation model.
+
+For the exported symbols and build flags, see [Linking](./linking) and `cpp-bridge/otc_ffi.h`.
+

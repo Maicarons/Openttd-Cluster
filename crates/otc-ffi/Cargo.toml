@@ -17,4 +17,4 @@ tracing-subscriber.workspace = true
 
 [lib]
 name = "otc_ffi"
-crate-type = ["staticlib", "rlib", "cdylib"]
+crate-type = ["staticlib", "rlib"]

@@ -1,38 +1,32 @@
-﻿# Network crypto (OpenTTD parity)
+# Authentication and Encryption
 
-Source of truth: `refs/OpenTTD/src/network/network_crypto.cpp` + monocypher 4.0.2.
+This page explains the login security path in plain terms.
 
-## Algorithms
+## What it does
 
-| Step | OpenTTD / monocypher API | OTC |
-|------|--------------------------|-----|
-| Key exchange | `crypto_x25519` | monocypher FFI |
-| KDF | `crypto_blake2b` 64 bytes: shared \|\| server_pub \|\| client_pub \|\| extra | same |
-| Auth proof | `crypto_aead_lock` (XChaCha20-Poly1305, nonce=kex_nonce, ad=client_pub, msg=8 rand) | same |
-| Session | `crypto_aead_init_x` + `write`/`read` (rekeying stream) | `SessionCipher` |
-| Wire packet | `[u16 size][mac 16][type+payload]` size unencrypted | `seal_packet` / `open_packet` |
+When a client joins a protected server, the server needs to check that the client has the right password and then switch the connection to an encrypted session.
 
-## Methods
+## Why this exists
 
-- `X25519KeyExchangeOnly` (0) — no password extra
-- `X25519Pake` (1) — password string as BLAKE2b extra_payload
-- `X25519AuthorizedKey` (2) — same kex; ACL check staged (list not yet wired)
+It prevents unauthenticated clients from joining and keeps the connection private after login.
 
-## Server flow
+## Main steps
 
-1. `ClientJoin` (clear)
-2. `ServerAuthenticationRequest`: method + server_pub(32) + kex_nonce(24)
-3. `ClientAuthenticationResponse`: client_pub(32) + mac(16) + msg(8)
-4. `ServerEnableEncryption`: encryption_nonce(24) (clear)
-5. All later packets encrypted
+1. The client asks to join.
+2. The server sends an authentication request.
+3. The client proves it knows the right password or join secret.
+4. The server turns on encrypted traffic.
+5. The game join continues on the encrypted channel.
 
-## Run crypto tests
+## What you need to know as a user
 
-```bash
-cargo test -p otc-crypto
-cargo test -p otc-game-server -- real_crypto
-cargo run -p otc-standalone -- --strict-auth --game-port 3979
-cargo run -p otc-bench --release -- --crypto --clients 8
-```
+- The standalone smoke path can skip full auth for development.
+- The integrated host and the GUI-client path should use the real auth flow.
+- If the login fails, the reason is usually a wrong password, wrong revision, or a mismatched protocol path.
 
-Note: plan.md historically said "XSalsa20"; upstream OpenTTD 16 uses monocypher **XChaCha20-Poly1305** (`crypto_aead_init_x`).
+## What to remember
+
+This project does not invent a new crypto scheme.
+It follows the OpenTTD/JGRPP-compatible login and encryption flow so ordinary clients can still connect when they are supposed to.
+
+For implementation details, see the Rust crate `otc-crypto` and the upstream reference in `refs/OpenTTD/src/network/network_crypto.cpp`.

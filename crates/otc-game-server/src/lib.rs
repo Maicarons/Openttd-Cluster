@@ -2,6 +2,8 @@
 
 use anyhow::{anyhow, Result};
 use bytes::Bytes;
+use chrono::{DateTime, Utc};
+use dashmap::DashMap;
 use otc_command_bus::{CommandBus, CommandPacket};
 use otc_constants::{
     MAX_CLIENTS, NETWORK_DEFAULT_PORT, NETWORK_ERROR_WRONG_REVISION, OTC_NETWORK_REVISION,
@@ -19,6 +21,7 @@ use otc_proto_game::{
     PacketStream, PacketView,
 };
 use parking_lot::Mutex;
+use serde::Serialize;
 use std::collections::HashSet;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -40,6 +43,17 @@ pub enum ClientStatus {
     DoneMap,
     PreActive,
     Active,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LiveClientInfo {
+    pub id: u32,
+    pub name: String,
+    pub peer: String,
+    pub status: String,
+    pub encrypted: bool,
+    pub connected_at: DateTime<Utc>,
+    pub company: Option<u8>,
 }
 
 /// A map cannot be sent until the selected simulation backend has a stable save.
@@ -109,8 +123,8 @@ struct ClientSession {
     status: ClientStatus,
     stream: PacketStream,
     name: String,
-    #[allow(dead_code)]
     peer: SocketAddr,
+    company: Option<u8>,
     auth: Option<ServerAuthState>,
     /// Server → client cipher
     send_cipher: Option<SessionCipher>,
@@ -150,6 +164,7 @@ pub struct GameServer<S: SimBackend + ?Sized> {
     frame: AtomicU32,
     bus: Mutex<CommandBus>,
     metrics: Arc<Metrics>,
+    clients: DashMap<u32, LiveClientInfo>,
 }
 
 impl<S: SimBackend + ?Sized> GameServer<S> {
@@ -166,6 +181,7 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
             frame: AtomicU32::new(0),
             bus: Mutex::new(CommandBus::new()),
             metrics,
+            clients: DashMap::new(),
         }
     }
 
@@ -194,6 +210,24 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
 
     pub fn active_clients(&self) -> u32 {
         self.active.load(Ordering::Relaxed)
+    }
+
+    pub fn live_clients(&self) -> Vec<LiveClientInfo> {
+        let mut clients: Vec<_> = self.clients.iter().map(|entry| entry.value().clone()).collect();
+        clients.sort_by_key(|client| client.id);
+        clients
+    }
+
+    pub fn game_info(&self) -> NetworkServerGameInfo {
+        let mut info = self.sim.game_info();
+        info.clients_on = self.active.load(Ordering::Relaxed) as u8;
+        info.clients_max = self.cfg.max_clients.min(255) as u8;
+        info.use_password = self.cfg.password.require_password
+            || matches!(
+                self.cfg.auth_method,
+                NetworkAuthenticationMethod::X25519Pake
+            );
+        info
     }
 
     pub async fn serve(self: Arc<Self>) -> Result<()> {
@@ -241,11 +275,13 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
             stream: PacketStream::new(),
             name: format!("client-{id}"),
             peer,
+            company: None,
             auth: None,
             send_cipher: None,
             recv_cipher: None,
             encrypted: false,
         };
+        self.upsert_client(&session);
         info!(client = id, %peer, "accepted");
         let mut buf = vec![0u8; 16 * 1024];
         let result = async {
@@ -278,11 +314,32 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
         }
         .await;
         self.active.fetch_sub(1, Ordering::Relaxed);
+        self.clients.remove(&id);
         self.metrics.connections_active.store(
             self.active.load(Ordering::Relaxed) as u64,
             Ordering::Relaxed,
         );
         result
+    }
+
+    fn upsert_client(&self, session: &ClientSession) {
+        let connected_at = self
+            .clients
+            .get(&session.id)
+            .map(|existing| existing.connected_at)
+            .unwrap_or_else(Utc::now);
+        self.clients.insert(
+            session.id,
+            LiveClientInfo {
+                id: session.id,
+                name: session.name.clone(),
+                peer: session.peer.to_string(),
+                status: format!("{:?}", session.status),
+                encrypted: session.encrypted,
+                connected_at,
+                company: session.company,
+            },
+        );
     }
 
     async fn send_plain(&self, sock: &mut TcpStream, data: &[u8]) -> Result<()> {
@@ -342,14 +399,7 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
     ) -> Result<()> {
         match pkt.packet_type() {
             PacketGameType::ClientGameInfo => {
-                let mut info = self.sim.game_info();
-                info.clients_on = self.active.load(Ordering::Relaxed) as u8;
-                info.clients_max = self.cfg.max_clients.min(255) as u8;
-                info.use_password = self.cfg.password.require_password
-                    || matches!(
-                        self.cfg.auth_method,
-                        NetworkAuthenticationMethod::X25519Pake
-                    );
+                let info = self.game_info();
                 let raw = serialize_game_info(&info)?;
                 // GameInfo is always unencrypted (pre-auth)
                 self.send_plain(sock, &raw).await?;
@@ -365,6 +415,7 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
                 info!(client = session.id, %rev, "ClientJoin");
                 if self.cfg.mock_join {
                     session.status = ClientStatus::Active;
+                    self.upsert_client(session);
                     self.send_built(session, sock, build_server_check_newgrfs_empty()?)
                         .await?;
                     self.send_built(session, sock, build_server_welcome(session.id)?)
@@ -377,6 +428,7 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
                 }
                 // Full OpenTTD-compatible auth path
                 session.status = ClientStatus::AuthGame;
+                self.upsert_client(session);
                 let method = if self.cfg.password.require_password {
                     NetworkAuthenticationMethod::X25519Pake
                 } else {
@@ -415,6 +467,7 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
                         session.recv_cipher = Some(recv_c);
                         session.encrypted = true;
                         session.status = ClientStatus::Identify;
+                        self.upsert_client(session);
                         info!(client = session.id, "auth ok, encryption enabled");
                         Ok(())
                     }
@@ -430,9 +483,11 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
             }
             PacketGameType::ClientIdentify => {
                 let name = pkt.recv_string().unwrap_or_else(|_| "Player".into());
-                let _company = pkt.recv_u8().unwrap_or(255);
+                let company = pkt.recv_u8().unwrap_or(255);
                 session.name = name;
+                session.company = if company == 255 { None } else { Some(company) };
                 session.status = ClientStatus::Authorized;
+                self.upsert_client(session);
                 self.send_built(session, sock, build_server_check_newgrfs_empty()?)
                     .await?;
                 self.send_built(session, sock, build_server_welcome(session.id)?)
@@ -440,6 +495,7 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
                 // Auto-send map for compatibility with simplified clients
                 self.send_map(session, sock).await?;
                 session.status = ClientStatus::Active;
+                self.upsert_client(session);
                 let f = self.frame();
                 self.send_built(session, sock, build_server_frame(f, f + 1)?)
                     .await?;
@@ -447,15 +503,18 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
             }
             PacketGameType::ClientNewGrfsChecked => {
                 session.status = ClientStatus::Authorized;
+                self.upsert_client(session);
                 Ok(())
             }
             PacketGameType::ClientGetMap => {
                 self.send_map(session, sock).await?;
                 session.status = ClientStatus::DoneMap;
+                self.upsert_client(session);
                 Ok(())
             }
             PacketGameType::ClientMapOk => {
                 session.status = ClientStatus::Active;
+                self.upsert_client(session);
                 let f = self.frame();
                 self.send_built(session, sock, build_server_frame(f, f + 1)?)
                     .await?;
@@ -471,16 +530,19 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
                 Ok(())
             }
             PacketGameType::ClientCommand => {
+                let raw_payload = pkt.remaining_bytes().to_vec();
                 let company = pkt.recv_u8().unwrap_or(0);
                 let cmd = pkt.recv_u32().unwrap_or(0);
                 let p1 = pkt.recv_u32().unwrap_or(0);
                 let p2 = pkt.recv_u32().unwrap_or(0);
+                let data = pkt.remaining_bytes().to_vec();
                 let packet = CommandPacket {
+                    raw_payload,
                     company,
                     cmd,
                     p1,
                     p2,
-                    data: vec![],
+                    data,
                     frame: self.frame(),
                     callback: 0,
                     client_id: session.id,
@@ -587,6 +649,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn client_command_preserves_full_raw_payload() {
+        let sim = Arc::new(MockSim::new("raw-command"));
+        let mut cfg = GameServerConfig::default();
+        cfg.bind = "127.0.0.1:0".parse().unwrap();
+        cfg.mock_join = true;
+        let server = Arc::new(GameServer::new(cfg, sim.clone()));
+        let listener = TcpListener::bind(server.bind_addr()).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = server.clone();
+        tokio::spawn(async move {
+            let (sock, peer) = listener.accept().await.unwrap();
+            let _ = srv.handle_client(sock, peer).await;
+        });
+
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        let mut join = PacketBuilder::new(PacketGameType::ClientJoin);
+        join.send_string(OTC_NETWORK_REVISION).unwrap();
+        join.send_u32(0).unwrap();
+        client.write_all(&join.finish().unwrap()).await.unwrap();
+
+        let mut buf = vec![0u8; 4096];
+        let _ = timeout(Duration::from_secs(2), client.read(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+
+        let mut raw_payload = Vec::new();
+        raw_payload.push(3);
+        raw_payload.extend_from_slice(&0x1020_3040_u32.to_le_bytes());
+        raw_payload.extend_from_slice(&0x5060_7080_u32.to_le_bytes());
+        raw_payload.extend_from_slice(&0x90a0_b0c0_u32.to_le_bytes());
+        raw_payload.extend_from_slice(b"opaque-jgrpp-command-tail");
+
+        let mut command = PacketBuilder::new(PacketGameType::ClientCommand);
+        command.send_bytes(&raw_payload).unwrap();
+        client.write_all(&command.finish().unwrap()).await.unwrap();
+
+        for _ in 0..20 {
+            if !sim.commands.lock().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        let commands = sim.commands.lock();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].raw_payload, raw_payload);
+        assert_eq!(commands[0].data, b"opaque-jgrpp-command-tail");
+    }
+
+    #[tokio::test]
     async fn game_info_and_join_mock() {
         let sim = Arc::new(MockSim::new("info-server"));
         let mut cfg = GameServerConfig::default();
@@ -648,7 +761,7 @@ mod tests {
             .unwrap()
             .unwrap();
         stream.push(&buf[..n]);
-        let mut pkt = stream.next_packet().unwrap().unwrap();
+        let pkt = stream.next_packet().unwrap().unwrap();
         assert_eq!(
             pkt.packet_type(),
             PacketGameType::ServerAuthenticationRequest
@@ -665,7 +778,7 @@ mod tests {
             .unwrap()
             .unwrap();
         stream.push(&buf[..n]);
-        let mut pkt = stream.next_packet().unwrap().unwrap();
+        let pkt = stream.next_packet().unwrap().unwrap();
         assert_eq!(pkt.packet_type(), PacketGameType::ServerEnableEncryption);
         cauth
             .receive_enable_encryption(&pkt.remaining_bytes())

@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OTC 服务器管理端</title>
+  <link rel="stylesheet" href="/ui/static/vendor/layui/css/layui.css">
+  <link rel="stylesheet" href="/ui/static/otc-ui.css">
+</head>
+<body class="otc-body">
+  <div class="otc-shell">
+    <header class="otc-topbar">
+      <div class="otc-brand">
+        <div class="otc-mark">ADM</div>
+        <div>
+          <h1 class="otc-title">OTC 管理端</h1>
+          <p class="otc-subtitle">管理员控制台 · RCON · 保存 · 玩家管理</p>
+        </div>
+      </div>
+      <button class="layui-btn layui-btn-primary layui-btn-sm" id="refreshBtn">刷新</button>
+    </header>
+
+    <main class="otc-main">
+      <section class="otc-panel otc-login" id="loginPanel">
+        <h2>管理员登录</h2>
+        <div class="layui-form">
+          <div class="layui-form-item">
+            <label class="layui-form-label">密码</label>
+            <div class="layui-input-block">
+              <input type="password" id="passwordInput" class="layui-input" placeholder="admin password">
+            </div>
+          </div>
+          <div class="layui-form-item">
+            <div class="layui-input-block">
+              <button class="layui-btn" id="loginBtn">登录</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="adminPanel" style="display:none">
+        <div class="otc-admin-layout">
+          <nav class="otc-side">
+            <a class="active" href="#overview">总览</a>
+            <a href="#rcon">RCON</a>
+            <a href="#players">玩家</a>
+            <a href="#ops">操作</a>
+            <a href="#logs">日志</a>
+          </nav>
+          <div class="otc-grid">
+            <section class="otc-grid stats">
+              <div class="otc-panel otc-stat"><div class="label">在线</div><div class="value" id="onlineValue">-</div><div class="hint">当前连接</div></div>
+              <div class="otc-panel otc-stat"><div class="label">帧</div><div class="value" id="frameValue">-</div><div class="hint">运行时帧</div></div>
+              <div class="otc-panel otc-stat"><div class="label">发图</div><div class="value" id="mapsValue">-</div><div class="hint">maps_sent</div></div>
+              <div class="otc-panel otc-stat"><div class="label">错误</div><div class="value" id="errorsValue">-</div><div class="hint">recent_errors</div></div>
+            </section>
+
+            <section class="otc-panel" id="rcon">
+              <h2>RCON</h2>
+              <div class="layui-input-group">
+                <input id="rconInput" class="layui-input" value="status">
+                <div class="layui-input-suffix">
+                  <button class="layui-btn" id="rconBtn">执行</button>
+                </div>
+              </div>
+              <pre class="otc-console" id="rconOutput"></pre>
+            </section>
+
+            <section class="otc-panel" id="players">
+              <h2>玩家管理</h2>
+              <table id="playersTable" lay-filter="playersTable"></table>
+            </section>
+
+            <section class="otc-panel" id="ops">
+              <h2>服务器操作</h2>
+              <div class="otc-actions">
+                <button class="layui-btn" id="saveBtn">立即保存</button>
+                <button class="layui-btn layui-btn-normal" id="broadcastBtn">广播</button>
+                <button class="layui-btn layui-btn-danger" id="restartBtn">重启</button>
+              </div>
+              <p class="otc-subtitle" style="color:#5c6a66;margin-top:12px">不被当前运行时支持的操作会返回明确错误，不会显示假成功。</p>
+            </section>
+
+            <section class="otc-panel" id="logs">
+              <h2>近期错误</h2>
+              <pre class="otc-console" id="eventsOutput"></pre>
+            </section>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="text/html" id="playerOpsTpl">
+    <button class="layui-btn layui-btn-xs layui-btn-normal" lay-event="kick">踢出</button>
+    <button class="layui-btn layui-btn-xs layui-btn-danger" lay-event="ban">封禁</button>
+  </script>
+  <script src="/ui/static/vendor/layui/layui.js"></script>
+  <script src="/ui/static/otc-api.js"></script>
+  <script>
+    layui.use(["table", "layer"], function () {
+      const table = layui.table;
+      const layer = layui.layer;
+
+      table.render({
+        elem: "#playersTable",
+        data: [],
+        page: false,
+        cols: [[
+          { field: "id", title: "ID", width: 90, sort: true },
+          { field: "name", title: "玩家名", minWidth: 160 },
+          { field: "peer", title: "地址", minWidth: 180 },
+          { field: "company", title: "公司", width: 100, templet: d => d.company == null ? "旁观/未知" : d.company },
+          { field: "status", title: "状态", width: 130 },
+          { title: "操作", width: 150, toolbar: "#playerOpsTpl" }
+        ]]
+      });
+
+      async function refresh() {
+        const overview = await OtcApi.adminOverview();
+        const server = overview.server.data || {};
+        document.getElementById("onlineValue").textContent = (server.clients_on || 0) + "/" + (server.clients_max || 0);
+        document.getElementById("frameValue").textContent = server.frame || 0;
+        document.getElementById("mapsValue").textContent = overview.metrics.maps_sent;
+        document.getElementById("errorsValue").textContent = overview.metrics.recent_errors.length;
+        document.getElementById("eventsOutput").textContent = overview.metrics.recent_errors.join("\\n") || "暂无错误";
+        table.reload("playersTable", { data: overview.players });
+      }
+
+      async function guarded(label, fn) {
+        try {
+          const result = await fn();
+          layer.msg(label + "成功", { icon: 1 });
+          return result;
+        } catch (error) {
+          layer.alert(error.message || label + "失败", { icon: 2, title: label + "失败" });
+        }
+      }
+
+      document.getElementById("loginBtn").addEventListener("click", async function () {
+        await guarded("登录", async function () {
+          const data = await OtcApi.login(document.getElementById("passwordInput").value);
+          OtcApi.setToken(data.token);
+          document.getElementById("loginPanel").style.display = "none";
+          document.getElementById("adminPanel").style.display = "";
+          await refresh();
+        });
+      });
+
+      document.getElementById("refreshBtn").addEventListener("click", function () {
+        guarded("刷新", refresh);
+      });
+
+      document.getElementById("rconBtn").addEventListener("click", async function () {
+        await guarded("RCON", async function () {
+          const data = await OtcApi.rcon(document.getElementById("rconInput").value);
+          document.getElementById("rconOutput").textContent = data.result;
+        });
+      });
+
+      document.getElementById("saveBtn").addEventListener("click", function () {
+        layer.confirm("确认立即保存服务器快照？", { icon: 3, title: "立即保存" }, function (idx) {
+          layer.close(idx);
+          guarded("保存", OtcApi.save).then(refresh);
+        });
+      });
+
+      document.getElementById("broadcastBtn").addEventListener("click", function () {
+        layer.prompt({ title: "广播消息" }, function (value, idx) {
+          layer.close(idx);
+          guarded("广播", () => OtcApi.action("/api/admin/broadcast"));
+        });
+      });
+
+      document.getElementById("restartBtn").addEventListener("click", function () {
+        layer.confirm("确认请求重启？该操作需要外部进程管理器支持。", { icon: 3, title: "重启" }, function (idx) {
+          layer.close(idx);
+          guarded("重启", () => OtcApi.action("/api/admin/restart"));
+        });
+      });
+
+      table.on("tool(playersTable)", function (obj) {
+        const id = obj.data.id;
+        const action = obj.event;
+        layer.confirm("确认对玩家 " + id + " 执行 " + action + "？", { icon: 3 }, function (idx) {
+          layer.close(idx);
+          guarded(action, () => OtcApi.action("/api/admin/players/" + id + "/" + action)).then(refresh);
+        });
+      });
+
+      if (OtcApi.token()) {
+        document.getElementById("loginPanel").style.display = "none";
+        document.getElementById("adminPanel").style.display = "";
+        guarded("刷新", refresh);
+      }
+    });
+  </script>
+</body>
+</html>

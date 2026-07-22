@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CommandPacket {
+    pub raw_payload: Vec<u8>,
     pub company: u8,
     pub cmd: u32,
     pub p1: u32,
@@ -60,6 +61,7 @@ mod tests {
         let mut bus = CommandBus::new();
         bus.push_from_client(
             CommandPacket {
+                raw_payload: vec![],
                 company: 1,
                 cmd: 10,
                 p1: 0,

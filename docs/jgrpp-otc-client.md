@@ -1,94 +1,72 @@
-# Patched JGRPP OTC Client
+---
+title: JGRPP Client Guide
+description: Practical notes for using the patched JGRPP client with OTC.
+---
 
-This milestone adds an OTC revision handshake to a JGRPP 0.73.0 client. It
-does not replace JGRPP's native protocol or make the client OTC-only.
+# JGRPP Client Guide
 
-## Dual-mode contract
+This page explains how to use the patched JGRPP client with the OTC server runtime.
 
-The Rust OTC server advertises the network revision `otc-0.3.0`. When the
-patched JGRPP 0.73.0 client selects a server-list entry advertising a supported
-OTC revision, it treats that entry as compatible and sends `otc-0.3.0` as its
-join identity.
+If you are only trying to join a server, start from [Downloads](./download) and the connection steps below. You do not need to compile anything for normal use.
 
-For every other server, including native JGRPP servers, the client keeps its
-original JGRPP compatibility check and sends its original JGRPP revision. The
-OTC flag is selected only from the chosen server-list entry; command-line and
-console connection paths retain their native JGRPP behavior.
+If you maintain the build or want to patch the client yourself, the build section at the end is for you.
 
-## Build the patched client
+## What this client is
 
-Run the commands from the repository root. The preparation command requires a
-clean destination and creates a detached `jgrpp-0.73.0` worktree with both
-ordered OTC patches applied.
+The current verified patch set is documented in the guide pages. OTC is expected to track newer JGRPP releases as the project evolves; maintainers should follow [Track JGRPP Upstream](./jgrpp-upstream) before publishing a new client baseline.
+
+It is still a JGRPP game client. The patch only changes how it talks to the OTC server runtime.
+
+## What it can do
+
+- connect to the OTC game port;
+- keep the native JGRPP server available in the same build;
+- work with the integrated host build described in [Linking](./linking).
+
+## How to join manually
+
+1. Start the OTC server or the integrated host.
+2. Open multiplayer in the patched JGRPP client.
+3. Add the OTC server address, for example `127.0.0.1:13979`.
+4. Connect and wait for the map to load.
+5. Confirm that you can enter the game world, not just the lobby.
+
+Then do one more sanity check:
+
+1. Disconnect.
+2. Reconnect.
+3. Make one real in-game change, such as a road tile, station, or command that affects the world.
+
+That is the minimum manual proof that the client and the integrated server are really talking to each other.
+
+## How to check the server is alive
+
+Run the smoke checker against the already running host:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/prepare_jgrpp_otc_client.ps1 -Destination target/jgrpp-otc-client
-cmake -S target/jgrpp-otc-client -B target/jgrpp-otc-build -G Ninja -DOPTION_DEDICATED=OFF -DCMAKE_BUILD_TYPE=RelWithDebInfo
-cmake --build target/jgrpp-otc-build --target openttd
+cargo run -p otc-standalone -- --smoke-existing --strict-auth --game-port 13979 --admin-port 13977
 ```
 
-The local validation used CMake 4.2.3, Ninja 1.12.1, and the MinGW GCC 14.2.0
-toolchain discovered automatically by CMake. Configure completed successfully.
-It warned that PNG, ZLIB, LibLZMA, and ZSTD were not found, but those missing
-optional dependencies did not prevent this graphical client build.
-
-The `openttd` target built successfully. Its executable is:
+Expected result:
 
 ```text
-G:\GitHub\Openttd-Cluster\target\jgrpp-otc-build\openttd.exe
+smoke existing ok game=13979 admin=13977
 ```
 
-## Start the local OTC server
+## Build notes for maintainers
 
-Use a separate PowerShell window so the server remains running while the GUI
-client is open. GUI handshake testing must use strict authentication:
+Use the patched source tree prepared by the script:
 
 ```powershell
-cargo run -p otc-standalone -- --name "OTC local" --bind 127.0.0.1 --game-port 3979 --admin-port 3977 --strict-auth
+powershell -ExecutionPolicy Bypass -File scripts/prepare_jgrpp_otc_client.ps1 -Source refs/jgrpp -Destination target/jgrpp-otc-client
+cmake -S target/jgrpp-otc-client -B target/jgrpp-otc-client-build -G "Visual Studio 17 2022" -A x64 -DOPTION_DEDICATED=ON -DOTC_SERVER=ON -DOTC_ROOT=G:\GitHub\Openttd-Cluster
+cmake --build target/jgrpp-otc-client-build --target openttd --config RelWithDebInfo
 ```
 
-Without `--strict-auth`, the standalone server uses `mock_join`. That path
-sends `ServerCheckNewGRFs` immediately after `ClientJoin`, before a JGRPP GUI
-client has reached its required encrypted state. It is suitable only for OTC
-synthetic smoke tests, not for testing the GUI handshake. Strict authentication
-uses the authentication path, making a GUI handshake attempt structurally
-appropriate; it does not establish map transfer or gameplay interoperability.
+If you only want the GUI client and not the host integration, the source prep step still matters because it applies the OTC compatibility patches.
 
-## Manual verification
+## What to do if it fails
 
-1. Launch `target\jgrpp-otc-build\openttd.exe`.
-2. Open multiplayer, add `127.0.0.1:3979`, and refresh/select the server.
-   The list should present the `otc-0.3.0` revision as compatible. Connect to
-   verify that this server-list path sends the OTC join identity.
-3. Add a normal native JGRPP server and connect to it. Confirm it follows the
-   ordinary JGRPP compatibility and join behavior, using the original JGRPP
-   revision rather than the OTC identity.
-
-These GUI checks have not been performed by the automated validation and must
-be completed manually before claiming client interoperability. Even with
-`--strict-auth`, the handshake result alone does not prove real map, command,
-or gameplay compatibility.
-
-## Validation recorded for this milestone
-
-The standalone Rust smoke test completed successfully with the requested ports:
-
-```powershell
-cargo run -p otc-standalone -- --smoke --bind 127.0.0.1 --game-port 13979 --admin-port 13977
-```
-
-Its success output was:
-
-```text
-smoke ok game=13979 admin=13977 clients=0 frame=2
-```
-
-The preparation script created `target/jgrpp-otc-client`; `git diff --check`
-reported no whitespace errors and its diff covered only the seven intended
-JGRPP network files. The source reference at `refs/jgrpp` remained clean.
-
-This handshake milestone establishes only revision advertisement, selection,
-and server-side identity validation. Real map transfer, command execution, and
-full gameplay interoperability between the Rust OTC server and a JGRPP client
-are not established by these smoke tests. Do not treat a successful build or
-handshake smoke test as proof of full gameplay compatibility.
+- If the client shows a version mismatch, check that it is using the OTC-compatible server-list path.
+- If the host opens an error window, make sure you started it from the build root and passed `-g`.
+- If the map never arrives, look at the server state machine and protocol pages before changing code.

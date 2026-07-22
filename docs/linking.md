@@ -1,46 +1,54 @@
-﻿# Linking OTC into OpenTTD
+# Linking the Patched Host
 
-## Proven on this machine
+This page explains how to build the JGRPP host that links the Rust runtime into the executable. For normal releases this should target the current maintained JGRPP baseline, not an arbitrary old tag. When moving baselines, use [Track JGRPP Upstream](./jgrpp-upstream) first.
 
-### A. C++ host + DLL (MinGW)
+## What the build does
 
-```bash
-cargo build -p otc-ffi --release
-g++ -std=c++17 -Icpp-bridge cpp-bridge/link-smoke/main.cpp \
-  -o target/release/otc_link_smoke.exe \
-  target/release/otc_ffi.dll.lib -lws2_32 -luserenv -lntdll -lbcrypt -ladvapi32
-# run with DLL on PATH
-./target/release/otc_link_smoke.exe
-```
+Rust builds a static library. The patched JGRPP executable links that library at build time.
 
-### B. Rust C ABI smoke
+On Windows, use MSVC. The host build in this repository targets `x86_64-pc-windows-msvc`.
 
-```bash
-cargo run -p otc-link-smoke
-```
-
-### C. MSVC static link (recommended for full OpenTTD on Windows)
-
-Rust default host is `x86_64-pc-windows-msvc`. Static `otc_ffi.lib` must be linked with **MSVC**, not MinGW.
-
-```cmake
-cmake -G "Visual Studio 17 2022" -A x64 -DOTC_SERVER=ON ...
-```
-
-## Inject into OpenTTD tree
+## Build steps
 
 ```powershell
-powershell -File scripts/inject_otc_into_openttd.ps1
-# then configure OpenTTD:
-#   -DOTC_SERVER=ON
-# and ensure base graphics set is available for a full dedicated build
+powershell -ExecutionPolicy Bypass -File scripts/prepare_jgrpp_otc_client.ps1 -Source refs/jgrpp -Destination target/jgrpp-otc-client
+cmake -S target/jgrpp-otc-client -B target/jgrpp-otc-client-build -G "Visual Studio 17 2022" -A x64 -DOPTION_DEDICATED=ON -DOTC_SERVER=ON -DOTC_ROOT=G:\GitHub\Openttd-Cluster
+cmake --build target/jgrpp-otc-client-build --target openttd --config RelWithDebInfo
 ```
 
-CMake module: `cpp-bridge/cmake/OtcServer.cmake`  
-Bridge: `cpp-bridge/otc_bridge.cpp` + `otc_ffi.h`
+## Where to run it from
 
-## Full dedicated binary blockers
+Start the built `openttd.exe` from the CMake build root:
 
-1. Base graphics / baseset must be present for OpenTTD to produce a runnable dedicated binary
-2. Toolchain must match rustc ABI (MSVC↔MSVC or gnu↔gnu)
-3. Call `OtcServerStart` / `OtcServerOnFrame` from dedicated main loop (integration points still optional hooks)
+```powershell
+$env:OTC_GAME_PORT = "13979"
+$env:OTC_ADMIN_PORT = "13977"
+Start-Process target\jgrpp-otc-client-build\RelWithDebInfo\openttd.exe -ArgumentList @("-D","127.0.0.1:13980","-g") -WorkingDirectory target\jgrpp-otc-client-build
+```
+
+If you start it directly from the `RelWithDebInfo` folder, JGRPP may not find the generated data it expects.
+
+## What this build proves
+
+- the Rust static library links into the host;
+- the C++ bridge can call into Rust;
+- the host can expose the native JGRPP port and the OTC ports in one process.
+
+## How to verify the link
+
+```powershell
+cargo run -p otc-standalone -- --smoke-existing --strict-auth --game-port 13979 --admin-port 13977
+```
+
+Expected output:
+
+```text
+smoke existing ok game=13979 admin=13977
+```
+
+## If the link fails
+
+- use the MSVC generator, not MinGW;
+- make sure `OTC_SERVER=ON`;
+- make sure `OTC_ROOT` points at this repository;
+- make sure `refs/jgrpp` or another valid JGRPP source tree was prepared first.

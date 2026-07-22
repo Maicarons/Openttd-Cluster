@@ -21,10 +21,14 @@ otc-jgrpp-bridge.workspace = true
 anyhow.workspace = true
 bytes.workspace = true
 chrono.workspace = true
+hex.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 parking_lot.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 otc-proto-game.workspace = true

@@ -1,45 +1,41 @@
 ---
 layout: home
 title: OpenTTD Cluster
+description: High-performance OpenTTD/JGRPP multiplayer server runtime.
 hero:
   name: OpenTTD Cluster
-  text: Rust server-runtime rewrite for OTC / JGRPP
-  tagline: Network, admin, storage, metrics, and cluster control in a single workspace.
+  text: JGRPP multiplayer, rebuilt for server-side performance
+  tagline: A Rust server runtime built around the current JGRPP multiplayer baseline, with better observability, cleaner operations, and room for future cluster scaling without rewriting the game rules first.
+  image:
+    src: /otc-mark.svg
+    alt: OpenTTD Cluster mark
   actions:
     - theme: brand
-      text: Start with Architecture
-      link: /architecture
+      text: Download
+      link: /download
     - theme: alt
-      text: 中文首页
-      link: /zh/
+      text: Get Started
+      link: /getting-started
+    - theme: alt
+      text: Track JGRPP Upstream
+      link: /jgrpp-upstream
 features:
-  - title: Clear module boundaries
-    details: Protocol, game server, admin, cluster, storage, and engine code live in separate crates.
-  - title: VitePress docs
-    details: English and Simplified Chinese documentation are served from the same docs tree.
-  - title: Practical integration path
-    details: The standalone runtime is the default entry point; the C++ bridge remains experimental.
+  - title: Built around current JGRPP
+    details: The integration is maintained against current JGRPP releases. The historical 0.73.0 patches are a baseline, not the project ceiling.
+  - title: Rust-owned server runtime
+    details: Network sessions, admin access, metrics, storage, and orchestration live in Rust while JGRPP remains authoritative for simulation.
+  - title: Download-first docs
+    details: Operators get one page for release assets and source archives, then focused guides for running, linking, and validating the host.
+  - title: Patch workflow for maintainers
+    details: The docs include a repeatable process for rebasing OTC integration patches onto the latest JGRPP upstream.
 ---
 
-## Quick links
+## What This Project Does
 
-- [Repository README](https://github.com/Maicarons/Openttd-Cluster)
-- [Architecture](./architecture)
-- [Protocol notes](./protocol-game)
-- [Server state machine](./server-state-machine)
-- [FFI](./ffi)
-- [Crypto](./crypto)
-- [Linking](./linking)
-- [Performance](./performance)
-- [Task list](./tasks)
+OpenTTD Cluster is for multiplayer server performance work around OpenTTD/JGRPP. It keeps the real game simulation in JGRPP and moves the server-facing runtime into Rust, where networking, admin operations, metrics, storage, and later cluster coordination are easier to test and evolve.
 
-## Layout
+The docs are organized for three audiences:
 
-The repository is organized around a Rust workspace:
-
-- `crates/` contains the active runtime crates.
-- `cpp-bridge/` contains the experimental C++ host bridge.
-- `config/`, `deploy/`, `scripts/`, and `tests/` hold operational assets.
-- `refs/` keeps upstream OpenTTD and JGRPP references for parity work.
-
-See the Chinese version at [docs/zh/](./zh/).
+- operators who need [downloads](/download) and a short [start guide](/getting-started);
+- players and packagers who need the [JGRPP client guide](/jgrpp-otc-client);
+- maintainers who need the [architecture](/architecture), [protocol reference](/protocol-game), and [JGRPP upstream merge workflow](/jgrpp-upstream).

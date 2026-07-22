@@ -1,12 +1,50 @@
-# 服务端状态机
+# 服务器状态机
 
-来自 `network_server.h` 的 `ClientStatus`：
+这一页解释服务器怎样从“还没准备好”走到“玩家可以加入”。
+
+## 加入状态
+
+服务器会按固定顺序往前走：
 
 ```text
 Inactive -> AuthGame -> Identify -> NewGrfsCheck -> Authorized
- -> MapWait -> Map -> DoneMap -> PreActive -> Active
+        -> MapWait -> Map -> DoneMap -> PreActive -> Active
 ```
 
-测试和 standalone 的 mock 路径会跳过完整加密握手，直接进入可玩状态。
+含义如下：
 
-`otc-game-server` 负责把这套状态机从 OpenTTD 的网络服务器语义中抽出来。
+- `Inactive`：还没有连接；
+- `AuthGame`：客户端开始加入；
+- `Identify`：服务器识别客户端；
+- `NewGrfsCheck`：服务器检查游戏数据兼容性；
+- `Authorized`：客户端通过访问检查；
+- `MapWait`：服务器在准备地图数据；
+- `Map`：地图正在发送；
+- `DoneMap`：客户端收完地图；
+- `PreActive`：服务器马上就能进入实玩；
+- `Active`：客户端已经完全进入游戏。
+
+## 用户真正关心什么
+
+大多数用户只需要记住三个节点：
+
+1. 加入请求被接受；
+2. 地图已经收到；
+3. 实际游戏开始。
+
+如果客户端一直到不了 `Active`，通常问题出在认证、版本匹配或者地图传输。
+
+## 为什么要有状态机
+
+状态机的作用很直接：
+
+- 防止地图还没准备好时就开始玩；
+- 给服务器一个地方拒绝错误版本或错误凭据；
+- 把启动阶段和实时游戏循环分开。
+
+## 独立服务器和集成主程序
+
+独立服务器可以走更简单的 mock 路径做协议测试。
+集成的 JGRPP 主程序会走真实的游戏数据路径，这样客户端看到的是正常的游戏行为。
+
+包的时序看 [游戏协议](./protocol-game)。

@@ -1,22 +1,49 @@
-# 游戏协议说明
+# 游戏协议
 
-## 帧格式
+这一页解释客户端和服务器之间用的 TCP 协议。
 
-- `u16` 小端总长度，包含长度字段本身
-- `u8` `PacketGameType`
-- 负载数据，整数均为小端，字符串以 `NUL` 结尾
+## 这一页讲什么
 
-## 稳定的前 10 个包类型
+协议定义了这些事情：
 
-0 `ServerFull`
-1 `ServerBanned`
-2 `ClientJoin`
-3 `ServerError`
-4 `ClientUnused`
-5 `ServerUnused`
-6 `ServerGameInfo`
-7 `ClientGameInfo`
-8 `ServerNewGame`
-9 `ServerShutdown`
+- 客户端怎么开始加入；
+- 服务器怎么接受或拒绝；
+- 地图数据怎么传输；
+- 直播状态和命令怎么来回走。
 
-实现对应在 `crates/otc-proto-game`，历史对照在 `refs/OpenTTD/src/network/core/tcp_game.h`。
+## 包的基本形状
+
+大多数包都遵循同一种结构：
+
+1. 长度；
+2. 包类型；
+3. 负载内容。
+
+你不需要把二进制布局背下来才能用项目，但客户端和服务端必须对字段顺序和含义达成一致。
+
+## 加入流程
+
+正常的加入流程很直接：
+
+1. 客户端发起加入；
+2. 服务器检查版本和认证规则；
+3. 服务器决定是否允许继续；
+4. 如果允许，服务器发送地图数据；
+5. 客户端确认地图后进入实时游戏。
+
+## 实时流程
+
+游戏进入运行后，循环会一直重复：
+
+1. 推进帧；
+2. 发送状态变化；
+3. 接受玩家命令；
+4. 在模拟侧执行命令；
+5. 把结果广播回去。
+
+## 项目边界
+
+OTC 不会重新发明一套新的游戏协议。
+它会尽量保持包顺序和行为与 JGRPP/OpenTTD 客户端的预期一致，Rust 主要负责决定什么时候发送、重试或拒绝。
+
+字段定义看 Rust crate `otc-proto-game`，再对照 `refs/OpenTTD/src/network/core/tcp_game.h`。

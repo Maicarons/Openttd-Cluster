@@ -1,76 +1,65 @@
-# JGRPP OTC Snapshot Bridge
+# JGRPP Simulation Bridge
 
-`0002-otc-sim-snapshot-bridge.patch` adds an OTC-owned, read-only snapshot
-bridge to the patched JGRPP 0.73.0 executable. It deliberately does not modify
-JGRPP's native network server classes, packet handlers, or client behaviour.
+This page explains the part that connects the Rust server runtime to the real JGRPP game simulation.
 
-## Threading contract
+## What this bridge does
 
-The Rust runtime may call the C ABI request and read functions from worker
-threads. It must never call JGRPP simulation APIs. A snapshot request increments
-an atomic generation counter. The single `OTCJgrppSnapshotBridgeGameLoop()` call
-in JGRPP's `GameLoop()` services that request after `ExecuteCommandQueue()`.
+The bridge lets Rust ask the game for two things:
 
-The bridge serializes the game on the JGRPP main thread with
-`SaveWithFilter(writer, false, SMF_NET_SERVER)`. The writer retains the complete
-network-save byte stream, including its normal save header and compression,
-within a 64 MiB limit. A failed or over-limit save leaves the last published
-snapshot intact; a later game-loop pass retries the outstanding request.
+- a real network-save snapshot of the current map;
+- execution of raw client commands on the JGRPP main thread.
 
-Published bytes are protected by a mutex. Their request generation and main-loop
-frame are atomics, so consumers can use a retry-safe three-step read:
+That is enough for the OTC runtime to keep network logic in Rust while still relying on the original game code for the actual simulation.
 
-1. Call `otc_jgrpp_request_snapshot()` when a fresh map snapshot is needed.
-2. Poll `otc_jgrpp_snapshot_generation()` until it advances, then call
-   `otc_jgrpp_snapshot_size()`.
-3. Allocate that many bytes and call `otc_jgrpp_copy_snapshot(buffer, size,
-   generation)`. A zero result means the generation changed or the buffer was
-   too small; read the generation and size again before retrying.
+## Why it is read-only
 
-`otc_jgrpp_snapshot_frame()` identifies the JGRPP main-loop frame which
-published the requested generation. The bridge holds no raw game pointers after
-the save call returns.
+Rust does not directly change the game world.
+It asks JGRPP to produce authoritative data, then sends that data to the client.
 
-## Rust reader contract
+This keeps the simulation rules in one place and avoids race conditions.
 
-`otc-jgrpp-bridge` owns the Rust-side read boundary. Its
-`JgrppSnapshotReader::request_and_read(attempts)` records the current
-generation, requests a snapshot, and polls at most `attempts` times for a newer
-non-zero generation. It returns `Ok(None)` when no fresh non-empty snapshot is
-published in that interval.
+## How snapshots work
 
-`read_current(attempts)` reads an already published snapshot without making a
-request. On a stable read it returns `JgrppSnapshot`, containing `bytes::Bytes`,
-the published generation, and the source main-loop frame. A zero generation or
-zero length is `Ok(None)`. The reader retries when the C ABI returns zero from
-copy or the generation changes after copying; after exhausting its attempts it
-returns `SnapshotChanged`. Any non-zero copy length which does not match the
-queried size is reported as `InconsistentCopy`.
+When Rust needs a map, it asks the bridge for one.
+The bridge then:
 
-`SnapshotBridge` is public so an embedding host can supply a test or alternate
-bridge to `JgrppSnapshotReader::from_bridge`; ordinary production code uses
-`JgrppSnapshotReader::native()`. Native symbols are still not declared in
-normal builds. Consumers must opt into the `native-jgrpp` feature and link the
-patched JGRPP executable or library before calling `native()`.
+1. waits for the JGRPP game loop to reach a safe point;
+2. saves the current game as a network-safe snapshot;
+3. publishes the bytes to Rust;
+4. lets Rust copy those bytes into the game server response.
 
-The OTC engine's `JgrppSimBackend` requests a new snapshot for every map demand
-then reads only stable, already published bridge bytes. It does not retain or
-fall back to `MockSim`. If the bridge has not published a non-empty snapshot,
-the game server replies with `ServerError(General)` and the client must retry
-after a JGRPP game-loop pass.
+If no fresh snapshot is ready yet, Rust will tell the client to retry later.
 
-## Build
+## How commands work
 
-The preparation script applies both ordered patches to a new detached JGRPP
-worktree:
+Client commands arrive as raw packet payloads.
+Rust keeps the bytes, but it does not interpret the game meaning of those bytes.
+The bridge passes them back to JGRPP, which deserializes and executes them on the main thread.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/prepare_jgrpp_otc_client.ps1 -Destination target/jgrpp-otc-client
-cmake -S target/jgrpp-otc-client -B target/jgrpp-otc-build -G Ninja -DOPTION_DEDICATED=OFF -DCMAKE_BUILD_TYPE=RelWithDebInfo
-cmake --build target/jgrpp-otc-build --target openttd
-```
+That means:
 
-This bridge only makes immutable map snapshots available to OTC. It does not yet
-make a JGRPP game executable over the OTC protocol, nor does it queue or execute
-Rust-originated commands. Those additions require a separately reviewed,
-main-thread-only command bridge.
+- Rust controls the queue and the timing;
+- JGRPP controls the actual game rule execution.
+
+## What this means for users
+
+You do not need to understand the bridge to play.
+What matters is that the integrated host can now:
+
+- answer with real map data;
+- execute real game commands;
+- keep the simulation in the original game code.
+
+## When this is not enough
+
+This bridge does not by itself prove that the whole client journey is complete.
+To prove that, you still need the manual GUI test:
+
+1. connect the patched client;
+2. load the map;
+3. execute a command;
+4. disconnect;
+5. reconnect.
+
+If you want the lower-level details, read [FFI](./ffi) and [JGRPP Client Guide](./jgrpp-otc-client).
+

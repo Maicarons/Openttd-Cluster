@@ -37,6 +37,8 @@ struct Args {
     #[arg(long)]
     metrics_port: Option<u16>,
     #[arg(long)]
+    web_port: Option<u16>,
+    #[arg(long)]
     snapshot_dir: Option<PathBuf>,
     #[arg(long, default_value_t = 60)]
     snapshot_interval: u64,
@@ -45,6 +47,9 @@ struct Args {
     /// Run smoke checks then exit
     #[arg(long)]
     smoke: bool,
+    /// Smoke-check an already running OTC server instead of starting one
+    #[arg(long)]
+    smoke_existing: bool,
     /// Keep running for N seconds (0 = forever)
     #[arg(long, default_value_t = 0)]
     run_secs: u64,
@@ -69,6 +74,7 @@ async fn main() -> Result<()> {
     cfg.cluster_port = args.cluster_port;
     cfg.cluster_seed = args.cluster_seed;
     cfg.metrics_port = args.metrics_port.or(Some(9100));
+    cfg.web_port = args.web_port.or(Some(9180));
     cfg.snapshot_dir = args.snapshot_dir;
     cfg.snapshot_interval_secs = args.snapshot_interval;
     cfg.auto_frame_hz = if args.frame_hz == 0 {
@@ -78,11 +84,22 @@ async fn main() -> Result<()> {
     };
     cfg.instance_id = Uuid::new_v4();
 
+    if args.smoke_existing {
+        smoke_game(args.game_port, args.strict_auth).await?;
+        smoke_admin(args.admin_port, &cfg.admin_password).await?;
+        println!(
+            "smoke existing ok game={} admin={}",
+            args.game_port, args.admin_port
+        );
+        return Ok(());
+    }
+
     if args.smoke {
         cfg.metrics_port = Some(0); // will be None after fix
         if cfg.metrics_port == Some(0) {
             cfg.metrics_port = None;
         }
+        cfg.web_port = args.web_port;
         cfg.auto_frame_hz = Some(10);
         // use ephemeral-ish ports from args
         let eng = OtcEngine::start(cfg.clone())?;
@@ -93,6 +110,9 @@ async fn main() -> Result<()> {
             smoke_admin(args.admin_port, &cfg.admin_password).await?;
             if let Some(mp) = cfg.metrics_port {
                 smoke_metrics(mp).await?;
+            }
+            if let Some(wp) = cfg.web_port {
+                smoke_web(wp).await?;
             }
             let f = eng.on_frame();
             assert!(f >= 1);
@@ -267,9 +287,41 @@ async fn smoke_metrics(port: u16) -> Result<()> {
     Ok(())
 }
 
+async fn smoke_web(port: u16) -> Result<()> {
+    let mut client = TcpStream::connect(("127.0.0.1", port)).await?;
+    client
+        .write_all(b"GET /api/public/server HTTP/1.0\r\nHost: localhost\r\n\r\n")
+        .await?;
+    let mut buf = vec![0u8; 4096];
+    let n = tokio::time::timeout(Duration::from_secs(2), client.read(&mut buf)).await??;
+    let text = String::from_utf8_lossy(&buf[..n]);
+    if !text.contains("\"ok\":true") {
+        anyhow::bail!("web smoke failed: {text}");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_existing_server_smoke_mode() {
+        let args = Args::try_parse_from([
+            "otc-standalone",
+            "--smoke-existing",
+            "--game-port",
+            "13979",
+            "--admin-port",
+            "13977",
+        ])
+        .unwrap();
+
+        assert!(args.smoke_existing);
+        assert!(!args.smoke);
+        assert_eq!(args.game_port, 13979);
+        assert_eq!(args.admin_port, 13977);
+    }
 
     #[tokio::test]
     async fn strict_auth_smoke_reaches_an_encrypted_ready_packet() {

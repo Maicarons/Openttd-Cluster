@@ -1,21 +1,24 @@
-# 任务
+# 当前状态
 
-## 已完成
+这是一页给普通读者看的状态总结，不是开发笔记。
 
-- 常量、协议、game-server 状态机、admin、UDP、command-bus
-- `NetworkGameInfo`、存储、指标
-- `otc-engine` 聚合
-- `otc-ffi` C ABI
-- `cpp-bridge` + CMake + C++ DLL link smoke
-- `otc-link-smoke` Rust ABI smoke
-- OpenTTD 注入脚本
-- cluster 心跳、剪枝和调度
-- crypto 相关链路和测试
+## 已经可以用的部分
 
-## 仍待验证
+- 独立 OTC 服务器可以做协议开发和自动化测试。
+- 当前已验证的 JGRPP 主机构建可以把 Rust 运行时链接进同一个可执行文件。
+- 同一个进程里，原生 JGRPP 端口仍然可用。
+- OTC 游戏端口和管理端口也已经从同一个可执行文件里暴露出来。
+- 自动化测试已经覆盖独立模式和集成主程序模式。
 
-- 完整 OpenTTD dedicated 二进制在 CI 上的验证
-- 官方客户端 GUI 的手工联机验证
-- 与上游 dedicated 的逐项性能对比
+## 还需要人工确认的部分
 
-更多细节见英文版 [tasks](../tasks)。
+- 真正的 GUI 客户端要连接打过补丁的主程序。
+- 客户端要加载地图、执行至少一个游戏命令、断开，再重连。
+- 集群能力已经有设计方向，但还不是最终可交付形态。
+
+## 下一步建议
+
+- [入门指南](./getting-started)
+- [JGRPP 客户端指南](./jgrpp-otc-client)
+- [架构说明](./architecture)
+- [链接说明](./linking)

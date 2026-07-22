@@ -15,7 +15,7 @@ if(OTC_SERVER)
   set(OTC_TARGET_DIR "${CMAKE_BINARY_DIR}/otc-target" CACHE PATH "cargo target dir for otc-ffi")
 
   add_custom_target(otc_rust ALL
-    COMMAND ${CARGO} build -p otc-ffi --release --target-dir ${OTC_TARGET_DIR}
+    COMMAND ${CARGO} build -p otc-ffi --release --features native-jgrpp --target-dir ${OTC_TARGET_DIR}
     WORKING_DIRECTORY ${OTC_ROOT}
     BYPRODUCTS
       $<$<BOOL:${WIN32}>:${OTC_TARGET_DIR}/release/otc_ffi.lib>

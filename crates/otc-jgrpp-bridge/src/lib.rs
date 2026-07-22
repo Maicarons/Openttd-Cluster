@@ -39,6 +39,7 @@ pub trait SnapshotBridge: Send + Sync {
     fn snapshot_frame(&self) -> u64;
     fn snapshot_size(&self) -> usize;
     fn copy_snapshot(&self, destination: &mut [u8], generation: u64) -> usize;
+    fn submit_raw_command(&self, client_id: u32, payload: &[u8]) -> bool;
 }
 
 /// Retry-safe reader for snapshots published by the patched JGRPP main thread.
@@ -57,6 +58,11 @@ impl JgrppSnapshotReader {
     /// Ask the JGRPP main thread to publish a fresh network-save snapshot.
     pub fn request_snapshot(&self) {
         self.bridge.request_snapshot();
+    }
+
+    /// Submit one raw JGRPP ClientCommand payload for main-thread execution.
+    pub fn submit_raw_command(&self, client_id: u32, payload: &[u8]) -> bool {
+        self.bridge.submit_raw_command(client_id, payload)
     }
 
     /// Request a new snapshot and poll until it advances beyond the prior generation.
@@ -174,6 +180,10 @@ impl SnapshotBridge for NativeJgrppSnapshotBridge {
     fn copy_snapshot(&self, destination: &mut [u8], generation: u64) -> usize {
         unsafe { otc_jgrpp_copy_snapshot(destination.as_mut_ptr(), destination.len(), generation) }
     }
+
+    fn submit_raw_command(&self, client_id: u32, payload: &[u8]) -> bool {
+        unsafe { otc_jgrpp_submit_raw_command(client_id, payload.as_ptr(), payload.len()) }
+    }
 }
 
 #[cfg(feature = "native-jgrpp")]
@@ -183,6 +193,8 @@ extern "C" {
     fn otc_jgrpp_snapshot_frame() -> u64;
     fn otc_jgrpp_snapshot_size() -> usize;
     fn otc_jgrpp_copy_snapshot(destination: *mut u8, capacity: usize, generation: u64) -> usize;
+    fn otc_jgrpp_submit_raw_command(client_id: u32, payload: *const u8, payload_len: usize)
+        -> bool;
 }
 
 #[cfg(test)]
@@ -201,6 +213,7 @@ mod tests {
         bytes: Vec<u8>,
         copies: VecDeque<CopyAction>,
         requests: usize,
+        submitted_commands: Vec<(u32, Vec<u8>)>,
     }
 
     enum CopyAction {
@@ -221,6 +234,7 @@ mod tests {
                     bytes: bytes.to_vec(),
                     copies: VecDeque::new(),
                     requests: 0,
+                    submitted_commands: Vec::new(),
                 }),
             }
         }
@@ -266,6 +280,15 @@ mod tests {
                 }
             }
         }
+
+        fn submit_raw_command(&self, client_id: u32, payload: &[u8]) -> bool {
+            self.state
+                .lock()
+                .unwrap()
+                .submitted_commands
+                .push((client_id, payload.to_vec()));
+            true
+        }
     }
 
     #[test]
@@ -309,5 +332,16 @@ mod tests {
 
         assert!(unpublished.request_and_read(1).unwrap().is_none());
         assert!(empty.read_current(1).unwrap().is_none());
+    }
+
+    #[test]
+    fn submits_raw_command_payload_to_bridge() {
+        let bridge = Arc::new(FakeBridge::published(1, 2, b"snapshot"));
+        let reader = JgrppSnapshotReader::from_bridge(bridge.clone());
+
+        assert!(reader.submit_raw_command(77, b"raw-command"));
+
+        let commands = &bridge.state.lock().unwrap().submitted_commands;
+        assert_eq!(commands, &vec![(77, b"raw-command".to_vec())]);
     }
 }

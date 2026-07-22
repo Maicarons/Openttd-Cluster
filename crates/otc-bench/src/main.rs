@@ -167,7 +167,7 @@ async fn crypto_join_once(addr: std::net::SocketAddr) -> Result<()> {
     // auth request
     let n = tokio::time::timeout(Duration::from_secs(3), client.read(&mut buf)).await??;
     stream.push(&buf[..n]);
-    let mut pkt = stream
+    let pkt = stream
         .next_packet()?
         .ok_or_else(|| anyhow::anyhow!("no auth request"))?;
     if pkt.packet_type() != PacketGameType::ServerAuthenticationRequest {
@@ -182,7 +182,7 @@ async fn crypto_join_once(addr: std::net::SocketAddr) -> Result<()> {
     // enable encryption
     let n = tokio::time::timeout(Duration::from_secs(3), client.read(&mut buf)).await??;
     stream.push(&buf[..n]);
-    let mut pkt = stream
+    let pkt = stream
         .next_packet()?
         .ok_or_else(|| anyhow::anyhow!("no enable encryption"))?;
     if pkt.packet_type() != PacketGameType::ServerEnableEncryption {

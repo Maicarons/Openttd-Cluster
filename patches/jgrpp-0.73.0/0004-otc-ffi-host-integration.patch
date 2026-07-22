@@ -1,0 +1,81 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 396e35b..5c7385c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -365,6 +365,20 @@ target_link_libraries(openttd
+     openttd::binfiles
+ )
+ 
++option(OTC_SERVER "Link OpenTTD Cluster Rust server engine" OFF)
++set(OTC_ROOT "" CACHE PATH "OpenTTD Cluster repository root")
++if(OTC_SERVER)
++    if(NOT OTC_ROOT)
++        message(FATAL_ERROR "OTC_SERVER requires -DOTC_ROOT=<path-to-Openttd-Cluster>")
++    endif()
++    list(APPEND CMAKE_MODULE_PATH "${OTC_ROOT}/cpp-bridge/cmake")
++    include(OtcServer)
++    target_sources(openttd PRIVATE "${OTC_ROOT}/cpp-bridge/otc_bridge.cpp")
++    target_link_libraries(openttd otc_server_rust)
++    target_include_directories(${OPENTTD_LIB} PRIVATE "${OTC_ROOT}/cpp-bridge")
++    target_compile_definitions(${OPENTTD_LIB} PRIVATE WITH_OTC_SERVER)
++endif()
++
+ if(HAIKU)
+     target_link_libraries(openttd "be" "network" "midi")
+ endif()
+diff --git a/src/openttd.cpp b/src/openttd.cpp
+index eb1eb2d..53dd469 100644
+--- a/src/openttd.cpp
++++ b/src/openttd.cpp
+@@ -9,6 +9,9 @@
+ 
+ #include "stdafx.h"
+ #include "otc_jgrpp_snapshot_bridge.h"
++#ifdef WITH_OTC_SERVER
++#include "otc_bridge.h"
++#endif
+ 
+ #include "blitter/factory.hpp"
+ #include "sound/sound_driver.hpp"
+@@ -1109,6 +1123,19 @@
+  * Triggers everything that should be triggered when starting a game.
+  * @param dedicated_server Whether this is a dedicated server or not.
+  */
++#ifdef WITH_OTC_SERVER
++static bool _otc_server_start_attempted = false;
++static bool _otc_server_started = false;
++
++static void OTCMaybeStartServer()
++{
++	if (!_otc_server_start_attempted && _game_mode == GameMode::Normal) {
++		_otc_server_start_attempted = true;
++		_otc_server_started = OtcServerStartDefault("OTC JGRPP");
++	}
++}
++#endif
++
+ static void OnStartGame(bool dedicated_server)
+ {
+ 	/* Update the local company for a loaded game. It is either always
+@@ -1116,6 +1143,10 @@ static void OnStartGame(bool dedicated_server)
+ 
+ 	NetworkOnGameStart();
+ 
++#ifdef WITH_OTC_SERVER
++	OTCMaybeStartServer();
++#endif
++
+ 	/* Execute the game-start script */
+ 	IConsoleCmdExec("exec scripts/game_start.scr 0");
+ }
+@@ -1841,6 +1859,10 @@ void GameLoop()
+ 	}
+ 	ExecuteCommandQueue();
+ 	OTCJgrppSnapshotBridgeGameLoop();
++#ifdef WITH_OTC_SERVER
++	OTCMaybeStartServer();
++	if (_otc_server_started) OtcServerOnFrame();
++#endif
+ 
+ 	if (_pause_mode.None() && _display_opt.Test(DisplayOption::FullAnimation)) {
+ 		extern std::mutex _cur_palette_mutex;
