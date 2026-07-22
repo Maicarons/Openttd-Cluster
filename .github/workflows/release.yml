@@ -120,6 +120,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="$(cygpath -w "${VCToolsInstallDir}/bin/HostX64/x64/link.exe")"
           mkdir -p target/jgrpp-otc-client-build
           cd target/jgrpp-otc-client-build
           cmake "$GITHUB_WORKSPACE/target/jgrpp-otc-client" \
