@@ -28,16 +28,14 @@ function ConvertTo-BashPath {
     $fullPath = [System.IO.Path]::GetFullPath($Path)
     $drive = $fullPath.Substring(0, 1).ToLowerInvariant()
     $rest = $fullPath.Substring(2).Replace("\", "/")
-    $candidates = @("/mnt/$drive$rest", "/$drive$rest")
-
-    foreach ($candidate in $candidates) {
-        & bash -lc "cd '$candidate' && pwd" 2>$null | Out-Null
-        if ($LASTEXITCODE -eq 0) {
-            return $candidate
-        }
+    $bashPwd = (& bash -lc "pwd" 2>$null)
+    if ($LASTEXITCODE -ne 0) {
+        throw "Unable to run bash for source hashing."
     }
-
-    throw "Unable to convert path for bash: $fullPath"
+    if (($bashPwd -join "`n").StartsWith("/mnt/")) {
+        return "/mnt/$drive$rest"
+    }
+    return "/$drive$rest"
 }
 
 function Update-OtcVersionMetadata {
