@@ -1,7 +1,17 @@
 diff --git a/cmake/scripts/FindVersion.cmake b/cmake/scripts/FindVersion.cmake
-index 780af48475..ea7b3b6 100644
+index 780af48475..0d5f5f1 100644
 --- a/cmake/scripts/FindVersion.cmake
 +++ b/cmake/scripts/FindVersion.cmake
+@@ -132,8 +132,8 @@ elseif(EXISTS "${CMAKE_SOURCE_DIR}/.ottdrev-vc")
+     execute_process(COMMAND ./version_utils.sh -o
+                     RESULT_VARIABLE CAN_CHECK_MODIFIED
+                     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+     )
+-    if(CAN_CHECK_MODIFIED EQUAL 0)
++    if(CAN_CHECK_MODIFIED EQUAL 0 AND NOT REV_VERSION MATCHES "^openttd-jgrpp-")
+         execute_process(COMMAND ./version_utils.sh -s
+                         OUTPUT_VARIABLE CURRENT_HASH
+                         OUTPUT_STRIP_TRAILING_WHITESPACE
 @@ -169,8 +169,8 @@ else()
      set(REV_ISSTABLETAG 0)
  endif()

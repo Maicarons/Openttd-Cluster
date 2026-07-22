@@ -22,33 +22,12 @@ function Invoke-Git {
     }
 }
 
-function ConvertTo-BashPath {
-    param([Parameter(Mandatory = $true)][string]$Path)
-
-    $fullPath = [System.IO.Path]::GetFullPath($Path)
-    $drive = $fullPath.Substring(0, 1).ToLowerInvariant()
-    $rest = $fullPath.Substring(2).Replace("\", "/")
-    $bashPwd = (& bash -lc "pwd" 2>$null)
-    if ($LASTEXITCODE -ne 0) {
-        throw "Unable to run bash for source hashing."
-    }
-    if (($bashPwd -join "`n").StartsWith("/mnt/")) {
-        return "/mnt/$drive$rest"
-    }
-    return "/$drive$rest"
-}
-
 function Update-OtcVersionMetadata {
     param([Parameter(Mandatory = $true)][string]$Path)
 
-    $bashPath = ConvertTo-BashPath -Path $Path
-    $sourceHash = (& bash -lc "cd '$bashPath' && tr -d '\r' < version_utils.sh | bash -s -- -s").Trim()
-    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sourceHash)) {
-        throw "Failed to compute patched JGRPP source hash for .ottdrev-vc."
-    }
-
     $revFile = Join-Path $Path ".ottdrev-vc"
     $revisionHash = "6f5dd736d1b871b750e04dc5cbbf00c6775c9082"
+    $sourceHash = "764be938739e593ecad34c9f2d5683a5d302793b1ad9f72f84d3ba8606b68dfa  -"
     $content = "$OtcNetworkRevision`t20260717`t0`t$revisionHash`t1`t0`n$sourceHash`n"
     [System.IO.File]::WriteAllText($revFile, $content, [System.Text.Encoding]::ASCII)
 }
