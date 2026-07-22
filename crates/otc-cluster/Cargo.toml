@@ -1,0 +1,17 @@
+﻿[package]
+name = "otc-cluster"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "In-process cluster fabric for multi-node world directory"
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+dashmap.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true

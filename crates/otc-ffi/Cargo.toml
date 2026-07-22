@@ -1,0 +1,20 @@
+﻿[package]
+name = "otc-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "C ABI for linking into OpenTTD"
+
+[features]
+native-jgrpp = ["otc-engine/native-jgrpp"]
+
+[dependencies]
+otc-engine.workspace = true
+otc-constants.workspace = true
+parking_lot.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lib]
+name = "otc_ffi"
+crate-type = ["staticlib", "rlib", "cdylib"]

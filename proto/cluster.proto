@@ -1,0 +1,69 @@
+syntax = "proto3";
+package otc.cluster.v1;
+
+// Canonical protobuf schema (JSON frame codec is used at runtime in v0.1).
+// Future builds can enable prost-build from this file.
+
+enum NodeRole {
+  NODE_ROLE_UNSPECIFIED = 0;
+  NODE_ROLE_CONTROLLER = 1;
+  NODE_ROLE_WORKER = 2;
+  NODE_ROLE_GATEWAY = 3;
+}
+
+enum NodeStatus {
+  NODE_STATUS_UNSPECIFIED = 0;
+  NODE_STATUS_STARTING = 1;
+  NODE_STATUS_HEALTHY = 2;
+  NODE_STATUS_DEGRADED = 3;
+  NODE_STATUS_UNREACHABLE = 4;
+  NODE_STATUS_DRAINING = 5;
+  NODE_STATUS_OFFLINE = 6;
+}
+
+message RegisterNode {
+  string node_id = 1;
+  string name = 2;
+  NodeRole role = 3;
+  string address = 4;
+  uint32 agent_port = 5;
+  uint32 capacity_instances = 6;
+  repeated string labels = 7;
+  string token = 8;
+}
+
+message Heartbeat {
+  string node_id = 1;
+  NodeStatus status = 2;
+  float cpu_percent = 3;
+  uint64 memory_bytes = 4;
+  uint32 running_instances = 5;
+}
+
+message CreateGame {
+  string request_id = 1;
+  string instance_id = 2;
+  string name = 3;
+  string engine = 4;
+  uint32 max_clients = 5;
+  string server_name = 6;
+}
+
+message DestroyGame {
+  string request_id = 1;
+  string instance_id = 2;
+  bool force = 3;
+}
+
+message GameStatus {
+  string instance_id = 1;
+  string status = 2;
+  uint32 player_count = 3;
+  uint32 game_port = 4;
+}
+
+message SaveSnapshot {
+  string request_id = 1;
+  string instance_id = 2;
+  string note = 3;
+}

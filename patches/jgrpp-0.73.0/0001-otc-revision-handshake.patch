@@ -1,0 +1,140 @@
+diff --git a/src/network/core/network_game_info.cpp b/src/network/core/network_game_info.cpp
+index a36db5fded..ce13a1e37e 100644
+--- a/src/network/core/network_game_info.cpp
++++ b/src/network/core/network_game_info.cpp
+@@ -24,6 +24,9 @@
+ #include "../network_internal.h"
+ #include "packet.h"
+ 
++#include <algorithm>
++#include <charconv>
++
+ #include "table/strings.h"
+ 
+ #include "../../safeguards.h"
+@@ -93,6 +96,30 @@ static std::string_view ExtractNetworkRevisionHash(std::string_view revision_str
+ 	return revision_string.substr(index);
+ }
+ 
++bool IsOtcNetworkRevision(std::string_view other)
++{
++	if (!other.starts_with("otc-")) return false;
++
++	std::string_view version = other.substr(4);
++	size_t first_dot = version.find('.');
++	if (first_dot == std::string_view::npos) return false;
++	size_t second_dot = version.find('.', first_dot + 1);
++	if (second_dot == std::string_view::npos || version.find('.', second_dot + 1) != std::string_view::npos) return false;
++
++	auto is_numeric = [](std::string_view part) {
++		return !part.empty() && std::all_of(part.begin(), part.end(), [](char c) { return c >= '0' && c <= '9'; });
++	};
++
++	std::string_view major_part = version.substr(0, first_dot);
++	std::string_view minor_part = version.substr(first_dot + 1, second_dot - first_dot - 1);
++	std::string_view patch_part = version.substr(second_dot + 1);
++	if (!is_numeric(major_part) || !is_numeric(minor_part) || !is_numeric(patch_part)) return false;
++
++	uint32_t major = 0;
++	auto [end, error] = std::from_chars(major_part.data(), major_part.data() + major_part.size(), major);
++	return error == std::errc{} && end == major_part.data() + major_part.size() && major == 0;
++}
++
+ /**
+  * Checks whether the given version string is compatible with our version.
+  * First tries to match the full string, if that fails, attempts to compare just git hashes.
+@@ -126,6 +150,6 @@ void CheckGameCompatibility(NetworkGameInfo &ngi, bool extended)
+ {
+ 	/* Check if we are allowed on this server based on the revision-check. */
+-	ngi.version_compatible = IsNetworkCompatibleVersion(ngi.server_revision, extended);
++	ngi.version_compatible = IsNetworkCompatibleVersion(ngi.server_revision, extended) || IsOtcNetworkRevision(ngi.server_revision);
+ 	ngi.compatible = ngi.version_compatible;
+ 
+ 	/* Check if we have all the GRFs on the client-system too. */
+diff --git a/src/network/core/network_game_info.h b/src/network/core/network_game_info.h
+index 7feb5713d5..943ff3fe0d 100644
+--- a/src/network/core/network_game_info.h
++++ b/src/network/core/network_game_info.h
+@@ -134,6 +134,7 @@ typedef robin_hood::unordered_map<uint32_t, NamedGRFIdentifier> GameInfoNewGRFLo
+ extern NetworkServerGameInfo _network_game_info;
+ 
+ std::string_view GetNetworkRevisionString();
++bool IsOtcNetworkRevision(std::string_view other);
+ bool IsNetworkCompatibleVersion(std::string_view other, bool extended = false);
+ void CheckGameCompatibility(NetworkGameInfo &ngi, bool extended = false);
+ 
+diff --git a/src/network/network.cpp b/src/network/network.cpp
+index db4421b8de..20d234c752 100644
+--- a/src/network/network.cpp
++++ b/src/network/network.cpp
+@@ -922,9 +922,10 @@ public:
+  * @param default_company       The company number to join as when none is given.
+  * @param join_server_password  The password for the server.
+  * @param join_company_password The password for the company.
++ * @param use_otc_protocol      Whether to use the OTC network revision.
+  * @return Whether the join has started.
+  */
+-bool NetworkClientConnectGame(std::string_view connection_string, CompanyID default_company, std::string_view join_server_password, std::string_view join_company_password)
++bool NetworkClientConnectGame(std::string_view connection_string, CompanyID default_company, std::string_view join_server_password, std::string_view join_company_password, bool use_otc_protocol)
+ {
+ 	CompanyID join_as = default_company;
+ 	std::string resolved_connection_string = ServerAddress::Parse(connection_string, NETWORK_DEFAULT_PORT, &join_as).connection_string;
+@@ -936,6 +937,7 @@ bool NetworkClientConnectGame(std::string_view connection_string, CompanyID defa
+ 	_network_join.company = join_as;
+ 	_network_join.server_password = join_server_password;
+ 	_network_join.company_password = join_company_password;
++	_network_join.use_otc_protocol = use_otc_protocol;
+ 
+ 	if (_game_mode == GameMode::Menu) {
+ 		/* From the menu we can immediately continue with the actual join. */
+diff --git a/src/network/network_client.cpp b/src/network/network_client.cpp
+index 820ee80430..7ad626f37d 100644
+--- a/src/network/network_client.cpp
++++ b/src/network/network_client.cpp
+@@ -473,7 +473,7 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::SendJoin()
+ 	SetWindowDirty(WindowClass::NetworkStatus, NetworkStatusWindowNumber::Join);
+ 
+ 	auto p = std::make_unique<Packet>(my_client, PacketGameType::ClientJoin);
+-	p->Send_string(GetNetworkRevisionString());
++	p->Send_string(_network_join.use_otc_protocol ? "otc-0.3.0" : GetNetworkRevisionString());
+ 	p->Send_uint32(_openttd_newgrf_version);
+ 	my_client->SendPacket(std::move(p));
+ 
+diff --git a/src/network/network_client.h b/src/network/network_client.h
+index 5d039bd38e..b379db37c0 100644
+--- a/src/network/network_client.h
++++ b/src/network/network_client.h
+@@ -152,6 +152,7 @@ struct NetworkJoinInfo {
+ 	CompanyID company;             ///< The company to join.
+ 	std::string server_password;   ///< The password of the server to join.
+ 	std::string company_password;  ///< The password of the company to join.
++	bool use_otc_protocol = false;  ///< Whether to use the OTC network revision.
+ };
+ 
+ extern NetworkJoinInfo _network_join;
+diff --git a/src/network/network_func.h b/src/network/network_func.h
+index 90c3969782..e5ab8b8922 100644
+--- a/src/network/network_func.h
++++ b/src/network/network_func.h
+@@ -57,7 +57,7 @@ NetworkCompanyStatsArray NetworkGetCompanyStats();
+ 
+ void NetworkUpdateClientInfo(ClientID client_id);
+ void NetworkClientsToSpectators(CompanyID cid);
+-bool NetworkClientConnectGame(std::string_view connection_string, CompanyID default_company, std::string_view join_server_password = {}, std::string_view join_company_password = {});
++bool NetworkClientConnectGame(std::string_view connection_string, CompanyID default_company, std::string_view join_server_password = {}, std::string_view join_company_password = {}, bool use_otc_protocol = false);
+ void NetworkClientJoinGame();
+ void NetworkClientRequestMove(CompanyID company, std::string_view pass = {});
+ void NetworkClientSendRcon(std::string_view password, std::string_view command);
+diff --git a/src/network/network_gui.cpp b/src/network/network_gui.cpp
+index 9936bdfac0..986907b95b 100644
+--- a/src/network/network_gui.cpp
++++ b/src/network/network_gui.cpp
+@@ -765,7 +765,7 @@ public:
+ 
+ 			case WID_NG_JOIN: // Join Game
+ 				if (this->server != nullptr) {
+-					NetworkClientConnectGame(this->server->connection_string, COMPANY_SPECTATOR);
++					NetworkClientConnectGame(this->server->connection_string, COMPANY_SPECTATOR, {}, {}, IsOtcNetworkRevision(this->server->info.server_revision));
+ 				}
+ 				break;
+ 

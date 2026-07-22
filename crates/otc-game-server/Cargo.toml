@@ -1,0 +1,20 @@
+﻿[package]
+name = "otc-game-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "OpenTTD game server state machine rewrite"
+
+[dependencies]
+otc-constants.workspace = true
+otc-proto-game.workspace = true
+otc-command-bus.workspace = true
+otc-crypto.workspace = true
+otc-game-info.workspace = true
+otc-metrics.workspace = true
+anyhow.workspace = true
+bytes.workspace = true
+parking_lot.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+thiserror.workspace = true

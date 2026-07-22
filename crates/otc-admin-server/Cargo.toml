@@ -1,0 +1,15 @@
+﻿[package]
+name = "otc-admin-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "OpenTTD admin port server (v3)"
+
+[dependencies]
+otc-constants.workspace = true
+otc-proto-admin.workspace = true
+otc-metrics.workspace = true
+anyhow.workspace = true
+bytes.workspace = true
+tokio.workspace = true
+tracing.workspace = true

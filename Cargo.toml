@@ -1,0 +1,80 @@
+[workspace]
+resolver = "2"
+members = [
+    # Core protocol and shared foundations
+    "crates/otc-constants",
+    "crates/otc-proto-game",
+    "crates/otc-proto-admin",
+    "crates/otc-crypto",
+    "crates/otc-game-info",
+    "crates/otc-command-bus",
+
+    # Runtime services
+    "crates/otc-udp-query",
+    "crates/otc-admin-server",
+    "crates/otc-game-server",
+    "crates/otc-storage",
+    "crates/otc-metrics",
+    "crates/otc-cluster",
+    "crates/otc-ffi",
+    "crates/otc-engine",
+
+    # Entry points and support tooling
+    "crates/otc-standalone",
+    "crates/otc-bench",
+    "crates/otc-link-smoke",
+    "crates/otc-jgrpp-bridge",
+]
+default-members = ["crates/otc-standalone", "crates/otc-engine"]
+
+[workspace.package]
+version = "0.3.0"
+edition = "2021"
+license = "GPL-2.0-only"
+authors = ["OpenTTD Cluster Contributors"]
+repository = "https://github.com/Maicarons/Openttd-Cluster"
+description = "Rust JGRPP 0.73.0 OTC protocol/server-runtime prototype with patched-client handshake and cluster capabilities"
+rust-version = "1.75"
+
+[workspace.dependencies]
+# Foundation crates
+otc-constants = { path = "crates/otc-constants" }
+otc-proto-game = { path = "crates/otc-proto-game" }
+otc-proto-admin = { path = "crates/otc-proto-admin" }
+otc-crypto = { path = "crates/otc-crypto" }
+otc-game-info = { path = "crates/otc-game-info" }
+otc-command-bus = { path = "crates/otc-command-bus" }
+
+# Runtime services
+otc-udp-query = { path = "crates/otc-udp-query" }
+otc-admin-server = { path = "crates/otc-admin-server" }
+otc-game-server = { path = "crates/otc-game-server" }
+otc-storage = { path = "crates/otc-storage" }
+otc-metrics = { path = "crates/otc-metrics" }
+otc-cluster = { path = "crates/otc-cluster" }
+otc-ffi = { path = "crates/otc-ffi" }
+otc-engine = { path = "crates/otc-engine" }
+
+# Tooling / entry points
+otc-link-smoke = { path = "crates/otc-link-smoke" }
+otc-jgrpp-bridge = { path = "crates/otc-jgrpp-bridge" }
+
+anyhow = "1"
+blake2 = "0.10"
+bytes = "1"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+crossbeam-channel = "0.5"
+dashmap = "6"
+hex = "0.4"
+parking_lot = "0.12"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+x25519-dalek = { version = "2", features = ["static_secrets"] }

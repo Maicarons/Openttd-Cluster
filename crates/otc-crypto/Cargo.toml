@@ -1,0 +1,14 @@
+﻿[package]
+name = "otc-crypto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Auth/session crypto aligned with OpenTTD monocypher network_crypto"
+
+[dependencies]
+hex.workspace = true
+rand.workspace = true
+thiserror.workspace = true
+
+[build-dependencies]
+cc = "1"

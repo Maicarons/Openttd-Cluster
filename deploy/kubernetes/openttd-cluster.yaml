@@ -1,0 +1,172 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openttd-cluster
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otc-config
+  namespace: openttd-cluster
+data:
+  controller.yaml: |
+    bind_addr: "0.0.0.0"
+    agent_port: 7900
+    api_port: 7901
+    data_dir: "/data/controller"
+    heartbeat_timeout_secs: 30
+    snapshot_dir: "/data/snapshots"
+  worker.yaml: |
+    name: "worker"
+    bind_addr: "0.0.0.0"
+    agent_port: 7910
+    controller_addr: "controller:7900"
+    public_addr: "worker"
+    data_dir: "/data/worker"
+    save_dir: "/data/worker/saves"
+    capacity_instances: 4
+    openttd_bin: "openttd"
+    game_port_range_start: 3979
+    game_port_range_end: 4079
+    heartbeat_interval_secs: 5
+  gateway.yaml: |
+    bind_addr: "0.0.0.0"
+    listen_port: 3979
+    controller_api: "http://controller:7901"
+    admin_port: 7980
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: controller
+  namespace: openttd-cluster
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: controller
+  template:
+    metadata:
+      labels:
+        app: controller
+    spec:
+      containers:
+        - name: controller
+          image: openttd-cluster:latest
+          args: ["otc-controller", "--config", "/etc/otc/controller.yaml"]
+          ports:
+            - containerPort: 7900
+            - containerPort: 7901
+          volumeMounts:
+            - name: config
+              mountPath: /etc/otc
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: config
+          configMap:
+            name: otc-config
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: controller
+  namespace: openttd-cluster
+spec:
+  selector:
+    app: controller
+  ports:
+    - name: agent
+      port: 7900
+      targetPort: 7900
+    - name: api
+      port: 7901
+      targetPort: 7901
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  namespace: openttd-cluster
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: worker
+  template:
+    metadata:
+      labels:
+        app: worker
+    spec:
+      containers:
+        - name: worker
+          image: openttd-cluster:latest
+          args:
+            - "otc-worker"
+            - "--config"
+            - "/etc/otc/worker.yaml"
+            - "--controller"
+            - "controller:7900"
+          volumeMounts:
+            - name: config
+              mountPath: /etc/otc
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: config
+          configMap:
+            name: otc-config
+        - name: data
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: openttd-cluster
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gateway
+  template:
+    metadata:
+      labels:
+        app: gateway
+    spec:
+      containers:
+        - name: gateway
+          image: openttd-cluster:latest
+          args:
+            - "otc-gateway"
+            - "--config"
+            - "/etc/otc/gateway.yaml"
+          ports:
+            - containerPort: 3979
+            - containerPort: 7980
+          volumeMounts:
+            - name: config
+              mountPath: /etc/otc
+      volumes:
+        - name: config
+          configMap:
+            name: otc-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: openttd-cluster
+spec:
+  type: LoadBalancer
+  selector:
+    app: gateway
+  ports:
+    - name: game
+      port: 3979
+      targetPort: 3979
+    - name: admin
+      port: 7980
+      targetPort: 7980

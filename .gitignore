@@ -1,0 +1,30 @@
+/target/
+**/target/
+**/*.rs.bk
+.agents/
+.codex/
+.learnings/
+.mimocode/
+.idea/
+.vscode/
+*.swp
+.env
+*.log
+Cargo.toml.tmp
+cargo-*.txt
+%s
+data/
+saves/
+*.sav
+.DS_Store
+Cargo.lock.bak
+.vitepress/
+docs/.vitepress/dist/
+docs/.vitepress/cache/
+docs/node_modules/
+crates/monitoring/
+crates/otc-legacy/
+refs/
+target/openttd-otc-src/
+# local large upstream clones may stay untracked if desired
+# refs/ is optional to commit as submodule

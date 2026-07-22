@@ -1,0 +1,9 @@
+﻿[package]
+name = "otc-command-bus"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Frame-bound command queue (network_command)"
+
+[dependencies]
+serde.workspace = true

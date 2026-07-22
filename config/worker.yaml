@@ -1,0 +1,16 @@
+name: "worker-01"
+bind_addr: "0.0.0.0"
+agent_port: 7910
+controller_addr: "127.0.0.1:7900"
+public_addr: "127.0.0.1"
+data_dir: "./data/worker"
+save_dir: "./data/worker/saves"
+capacity_instances: 4
+labels:
+  - "zone=local"
+auth_token: null
+openttd_bin: "openttd"
+jgrpp_bin: null
+game_port_range_start: 3979
+game_port_range_end: 4079
+heartbeat_interval_secs: 5

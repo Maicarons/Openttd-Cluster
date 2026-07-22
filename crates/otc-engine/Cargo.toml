@@ -1,0 +1,35 @@
+﻿[package]
+name = "otc-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Aggregated OpenTTD cluster server engine"
+
+[features]
+native-jgrpp = ["otc-jgrpp-bridge/native-jgrpp"]
+
+[dependencies]
+otc-constants.workspace = true
+otc-game-server.workspace = true
+otc-admin-server.workspace = true
+otc-udp-query.workspace = true
+otc-cluster.workspace = true
+otc-command-bus.workspace = true
+otc-metrics.workspace = true
+otc-storage.workspace = true
+otc-jgrpp-bridge.workspace = true
+anyhow.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+parking_lot.workspace = true
+
+[dev-dependencies]
+otc-proto-game.workspace = true
+otc-proto-admin.workspace = true
+otc-cluster.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+tokio = { workspace = true, features = ["full"] }

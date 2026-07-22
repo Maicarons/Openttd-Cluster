@@ -1,0 +1,11 @@
+﻿[package]
+name = "otc-metrics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lightweight runtime metrics for OTC server"
+
+[dependencies]
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true

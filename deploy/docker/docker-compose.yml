@@ -1,0 +1,54 @@
+services:
+  controller:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    command: ["otc-controller", "--config", "/etc/otc/controller.yaml"]
+    ports:
+      - "7900:7900"
+      - "7901:7901"
+    volumes:
+      - controller-data:/data
+    environment:
+      RUST_LOG: info
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    command:
+      - "otc-worker"
+      - "--config"
+      - "/etc/otc/worker.yaml"
+      - "--controller"
+      - "controller:7900"
+      - "--public-addr"
+      - "worker"
+    depends_on:
+      - controller
+    volumes:
+      - worker-data:/data
+    environment:
+      RUST_LOG: info
+
+  gateway:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    command:
+      - "otc-gateway"
+      - "--config"
+      - "/etc/otc/gateway.yaml"
+      - "--controller-api"
+      - "http://controller:7901"
+    ports:
+      - "3979:3979"
+      - "7980:7980"
+    depends_on:
+      - controller
+    environment:
+      RUST_LOG: info
+
+volumes:
+  controller-data:
+  worker-data:

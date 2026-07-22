@@ -1,0 +1,13 @@
+﻿[package]
+name = "otc-link-smoke"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Smoke test calling otc-ffi C ABI from Rust (no C++ toolchain needed)"
+
+[[bin]]
+name = "otc-link-smoke"
+path = "src/main.rs"
+
+[dependencies]
+otc-ffi.workspace = true

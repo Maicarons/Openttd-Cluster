@@ -1,0 +1,193 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index d24a2972c1..dbaed2a94f 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -382,6 +382,8 @@ add_files(
+     object_gui.cpp
+     object_map.h
+     object_type.h
++    otc_jgrpp_snapshot_bridge.cpp
++    otc_jgrpp_snapshot_bridge.h
+     openttd.cpp
+     openttd.h
+     order_backup.cpp
+diff --git a/src/openttd.cpp b/src/openttd.cpp
+index 1ea03e7a71..eb1eb2dd0e 100644
+--- a/src/openttd.cpp
++++ b/src/openttd.cpp
+@@ -8,6 +8,7 @@
+ /** @file openttd.cpp Functions related to starting OpenTTD. */
+ 
+ #include "stdafx.h"
++#include "otc_jgrpp_snapshot_bridge.h"
+ 
+ #include "blitter/factory.hpp"
+ #include "sound/sound_driver.hpp"
+@@ -1839,6 +1840,7 @@ void GameLoop()
+ 		StateGameLoop();
+ 	}
+ 	ExecuteCommandQueue();
++	OTCJgrppSnapshotBridgeGameLoop();
+ 
+ 	if (_pause_mode.None() && _display_opt.Test(DisplayOption::FullAnimation)) {
+ 		extern std::mutex _cur_palette_mutex;
+diff --git a/src/otc_jgrpp_snapshot_bridge.cpp b/src/otc_jgrpp_snapshot_bridge.cpp
+new file mode 100644
+index 0000000000..ba9f629a76
+--- /dev/null
++++ b/src/otc_jgrpp_snapshot_bridge.cpp
+@@ -0,0 +1,106 @@
++/*
++ * This file is part of OpenTTD.
++ * OpenTTD is free software; you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 2.
++ * OpenTTD is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ * See the GNU General Public License for more details. You should have received a copy of the GNU General Public License along with OpenTTD. If not, see <https://www.gnu.org/licenses/old-licenses/gpl-2.0>.
++ */
++
++/** @file otc_jgrpp_snapshot_bridge.cpp Main-thread snapshot bridge for OTC. */
++
++#include "stdafx.h"
++#include "otc_jgrpp_snapshot_bridge.h"
++
++#include "sl/saveload.h"
++#include "sl/saveload_filter.h"
++
++#include <atomic>
++#include <cstring>
++#include <mutex>
++#include <stdexcept>
++#include <vector>
++
++#include "safeguards.h"
++
++namespace {
++
++constexpr size_t OTC_JGRPP_MAX_SNAPSHOT_BYTES = 64U * 1024U * 1024U;
++
++std::atomic<uint64_t> _otc_snapshot_requested_generation{0};
++std::atomic<uint64_t> _otc_snapshot_generation{0};
++std::atomic<uint64_t> _otc_snapshot_frame{0};
++std::atomic<uint64_t> _otc_main_loop_frame{0};
++std::mutex _otc_snapshot_mutex;
++std::vector<uint8_t> _otc_snapshot_bytes;
++
++/** Collect SaveWithFilter output into an OTC-owned bounded byte buffer. */
++struct OtcSnapshotWriter final : SaveFilter {
++	std::vector<uint8_t> bytes;
++
++	OtcSnapshotWriter() : SaveFilter(nullptr)
++	{
++	}
++
++	void Write(uint8_t *buffer, size_t size) override
++	{
++		if (size > OTC_JGRPP_MAX_SNAPSHOT_BYTES - this->bytes.size()) {
++			throw std::runtime_error("OTC snapshot exceeds the configured byte limit");
++		}
++		this->bytes.insert(this->bytes.end(), buffer, buffer + size);
++	}
++};
++
++void PublishSnapshot(uint64_t requested_generation, uint64_t frame)
++{
++	auto writer = std::make_shared<OtcSnapshotWriter>();
++	if (SaveWithFilter(writer, false, SMF_NET_SERVER) != SaveLoadResult::Ok) return;
++
++	{
++		std::lock_guard<std::mutex> lock(_otc_snapshot_mutex);
++		_otc_snapshot_bytes = std::move(writer->bytes);
++		_otc_snapshot_frame.store(frame, std::memory_order_relaxed);
++		_otc_snapshot_generation.store(requested_generation, std::memory_order_release);
++	}
++}
++
++} // namespace
++
++extern "C" void otc_jgrpp_request_snapshot()
++{
++	_otc_snapshot_requested_generation.fetch_add(1, std::memory_order_release);
++}
++
++extern "C" uint64_t otc_jgrpp_snapshot_generation()
++{
++	return _otc_snapshot_generation.load(std::memory_order_acquire);
++}
++
++extern "C" uint64_t otc_jgrpp_snapshot_frame()
++{
++	return _otc_snapshot_frame.load(std::memory_order_acquire);
++}
++
++extern "C" size_t otc_jgrpp_snapshot_size()
++{
++	std::lock_guard<std::mutex> lock(_otc_snapshot_mutex);
++	return _otc_snapshot_bytes.size();
++}
++
++extern "C" size_t otc_jgrpp_copy_snapshot(uint8_t *destination, size_t capacity, uint64_t generation)
++{
++	if (destination == nullptr) return 0;
++
++	std::lock_guard<std::mutex> lock(_otc_snapshot_mutex);
++	if (_otc_snapshot_generation.load(std::memory_order_acquire) != generation || capacity < _otc_snapshot_bytes.size()) return 0;
++
++	std::memcpy(destination, _otc_snapshot_bytes.data(), _otc_snapshot_bytes.size());
++	return _otc_snapshot_bytes.size();
++}
++
++void OTCJgrppSnapshotBridgeGameLoop()
++{
++	const uint64_t frame = _otc_main_loop_frame.fetch_add(1, std::memory_order_relaxed) + 1;
++	const uint64_t requested_generation = _otc_snapshot_requested_generation.load(std::memory_order_acquire);
++	if (requested_generation == _otc_snapshot_generation.load(std::memory_order_acquire)) return;
++
++	PublishSnapshot(requested_generation, frame);
++}
+diff --git a/src/otc_jgrpp_snapshot_bridge.h b/src/otc_jgrpp_snapshot_bridge.h
+new file mode 100644
+index 0000000000..c6d7f9d10a
+--- /dev/null
++++ b/src/otc_jgrpp_snapshot_bridge.h
+@@ -0,0 +1,42 @@
++/*
++ * This file is part of OpenTTD.
++ * OpenTTD is free software; you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 2.
++ * OpenTTD is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ * See the GNU General Public License for more details. You should have received a copy of the GNU General Public License along with OpenTTD. If not, see <https://www.gnu.org/licenses/old-licenses/gpl-2.0>.
++ */
++
++/** @file otc_jgrpp_snapshot_bridge.h C ABI for OTC-owned JGRPP snapshots. */
++
++#ifndef OTC_JGRPP_SNAPSHOT_BRIDGE_H
++#define OTC_JGRPP_SNAPSHOT_BRIDGE_H
++
++#include <cstddef>
++#include <cstdint>
++
++extern "C" {
++
++/** Request that the JGRPP main thread publishes a new network save snapshot. */
++void otc_jgrpp_request_snapshot();
++
++/** Return the generation of the most recently published snapshot, or zero before publication. */
++uint64_t otc_jgrpp_snapshot_generation();
++
++/** Return the JGRPP main-loop frame at which the most recent snapshot was published. */
++uint64_t otc_jgrpp_snapshot_frame();
++
++/** Return the byte size of the published snapshot. */
++size_t otc_jgrpp_snapshot_size();
++
++/**
++ * Copy a specific snapshot generation into caller-owned memory.
++ *
++ * Returns zero if the generation has changed or the destination is too small.
++ */
++size_t otc_jgrpp_copy_snapshot(uint8_t *destination, size_t capacity, uint64_t generation);
++
++}
++
++/** Service the OTC snapshot bridge from the JGRPP main thread. */
++void OTCJgrppSnapshotBridgeGameLoop();
++
++#endif /* OTC_JGRPP_SNAPSHOT_BRIDGE_H */

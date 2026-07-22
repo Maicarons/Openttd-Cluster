@@ -1,0 +1,11 @@
+﻿[package]
+name = "otc-proto-admin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "OpenTTD admin protocol v3 codec"
+
+[dependencies]
+otc-constants.workspace = true
+bytes.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,13 @@
+﻿[package]
+name = "otc-game-info"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "NetworkGameInfo v7 serialization (network_game_info.cpp)"
+
+[dependencies]
+otc-constants.workspace = true
+otc-proto-game.workspace = true
+bytes.workspace = true
+serde.workspace = true
+thiserror.workspace = true

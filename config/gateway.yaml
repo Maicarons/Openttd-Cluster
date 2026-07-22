@@ -1,0 +1,6 @@
+bind_addr: "0.0.0.0"
+listen_port: 3979
+controller_api: "http://127.0.0.1:7901"
+auth_token: null
+default_instance: null
+admin_port: 7980
