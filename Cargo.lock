@@ -489,21 +489,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "otc-client"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "bytes",
- "clap",
- "otc-constants",
- "otc-crypto",
- "otc-proto-game",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "otc-cluster"
 version = "0.3.0"
 dependencies = [

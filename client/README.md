@@ -1,73 +1,73 @@
-# otc-client — 独立 OpenTTD/OTC 游戏客户端（Rust）
+# client/ — OTC Cluster 的客户端
 
-OpenTTD Cluster 项目的**独立游戏客户端**：以 Rust 实现 OpenTTD/JGRPP 客户端网络协议，
-连接 OTC 服务器、完成 X25519 握手、下载地图、跑帧循环 —— 也就是一个加入服的玩家客户端
-走到 `Active` 状态所经历的全部步骤。
+> **真正的客户端就是带 OTC 补丁的 JGRPP 游戏本体（`openttd.exe`）。**
+> 它不是本仓库用 Rust 重写的东西——本项目只重写**服务器侧**网络栈，
+> 客户端直接复用上游 JGRPP（见 `plan.md` §0 / §1.2 / §7）。
 
-复用项目自有的 `otc-crypto`（客户端握手）与 `otc-proto-game`（编解码），因此与：
+## 它是什么
 
-- `otc-standalone`（纯 Rust 服务器，lenient / strict-auth 两种模式都支持）
-- 原生 `opc-ffi` 链入的 JGRPP 构建中由 **Rust OTC 引擎**负责的那部分游戏端口
+OpenTTD / JGRPP 是**单二进制**设计：
 
-协议互通。
+| 启动方式 | 角色 |
+|----------|------|
+| `openttd.exe` | 交互式 GUI **客户端**（玩家用来连服、建公司、开车） |
+| `openttd.exe -D` | **专用服务器**（无 GUI，后台跑地图/帧循环） |
 
-## 构建
+本仓库通过 `cpp-bridge/` 的 FFI，把 Rust 的 OTC 服务器运行时（`otc-engine`）
+**编进同一个 `openttd.exe`**，形成「一体二进制」。所以你手上的这个 `openttd.exe`
+既是客户端、也是（带 Rust 网络栈的）服务器。这就是 `plan.md` 里说的终态
+「与游戏一起编译为一个程序」。
 
-```bash
-cargo build -p otc-client          # 仅本 crate
-cargo build --workspace            # 整个 workspace（client 是成员）
+源码在 `refs/jgrpp/`（基于 JGRPP v0.73.0），构建由 CMake 驱动，
+Rust 侧经 `crates/otc-ffi` 静态链入。
+
+## 构建客户端（= 构建 openttd.exe）
+
+```bat
+scripts\build_native_otc.bat
 ```
 
-产物：`target/debug/otc-client.exe`（或 `target/release/`）。
+该脚本在 MSVC x64 环境下执行 `cmake --build`，产出：
 
-## 运行
+- `target\jgrpp-otc-msvc-*-build\RelWithDebInfo\openttd.exe`（编译产物）
+- 并覆盖进可运行布局 `target\jgrpp-otc-build\openttd.exe`
+  （该目录已带 `baseset/`、`lang/`、`media/`，可直接运行）
 
-```bash
-# 连本地 Rust standalone（lenient 明文模式，默认 --game-port 3979）
-./target/debug/otc-client.exe --host 127.0.0.1 --port 4379
+> 客户端与专用服共用同一份构建，无需单独编译「客户端变体」。
 
-# 指定玩家名、运行 30 秒后自动退出
-./target/debug/otc-client.exe --port 4379 --name MyBot --run-secs 30
+## 运行客户端
 
-# 进入 Active 后发一条全局聊天再继续
-./target/debug/otc-client.exe --port 4379 --chat "hello from rust client"
+```bat
+client\run-client.bat              # 启动 GUI，手动从界面连服
+client\run-client.bat localhost:3979   # 直接连本机 JGRPP 专用服
 ```
 
-客户端会**自动识别服务器模式**：
+`run-client.bat` 会 `cd` 到 `target\jgrpp-otc-build\` 并启动 `openttd.exe`：
 
-- 收到 `ServerAuthenticationRequest` → 走 X25519 加密握手（`otc-crypto::ClientAuthState`），
-  之后所有包加密收发（strict-auth 模式）。
-- 否则按 lenient 明文模式处理 `ServerWelcome` / `ServerCheckNewGrfs` / 地图 / 帧。
+- 不带参数 → 打开游戏 GUI，你在主菜单里手动「连接服务器」
+- 带 `host:port` → 以客户端模式直接连服（`openttd.exe -n host:port`）
 
-## 它做了什么
-
-1. `ClientJoin`（明文，带 `OTC_NETWORK_REVISION`）
-2. 可选 X25519 握手 → `ClientAuthenticationResponse` → `ServerEnableEncryption` → 建立会话密钥
-3. `ClientIdentify`
-4. 处理 `ServerWelcome` / `ServerCheckNewGrfs`（回 `ClientNewGrfsChecked`）/ 地图下载
-   （`ServerMapBegin`/`ServerMapSize`/`ServerMapData`/`ServerMapDone` → `ClientMapOk`）
-5. 帧循环：收 `ServerFrame`，回 `ClientAck`；打印聊天 / 玩家加入
-6. 退出时发 `ClientQuit`
-
-## 快速自测
+POSIX 等效命令（在已编译出 `openttd` 的系统上）：
 
 ```bash
-# 终端 A：起一个 Rust standalone（lenient）
-./target/debug/otc-standalone.exe --game-port 4379 --web-port 9181
-
-# 终端 B：客户端连它
-./target/debug/otc-client.exe --port 4379
+cd target/jgrpp-otc-build && ./openttd            # GUI
+cd target/jgrpp-otc-build && ./openttd -n host:port
 ```
 
-## 与「原生 JGRPP 游戏端口」的兼容性说明（已知差异）
+## 兼容性
 
-目前本项目仓库里**直接运行**的 `openttd.exe`（专用服）其 3979 端口是由 **JGRPP 原生 C++ 服务器**
-监听的（按构建的 git 哈希精确匹配 revision 字符串、并使用 OpenTTD 原生鉴权线格式——含方法计数前缀）。
-本客户端针对的是 **Rust OTC 引擎**的协议方言（`openttd-jgrpp-0.73.0-otc-0.3.0` 版本号、`otc-crypto` 的
-单方法握手线格式），因此：
+按 `plan.md` §7 兼容性矩阵：
 
-- ✅ 可直连 `otc-standalone` 和 Rust OTC 引擎暴露的游戏端口；
-- ⚠️ 尚不能直接加入原生 JGRPP 游戏端口（需补齐：发送 JGRPP 的 git-hash revision 字符串、
-  以及 OpenTTD 原生「方法计数前缀」鉴权线格式）。
+| 服务端 | 本客户端（JGRPP 同主版本） |
+|--------|----------------------------|
+| OTC+JGRPP 一体（`-D` 专用服） | ✅ 必须可玩 |
 
-要打通「官方 JGRPP 客户端 ↔ Rust OTC 服务器」的双向兼容，是后续的一个明确待办项，不是本客户端的 bug。
+> 注：纯 Rust 的 `otc-standalone` 用的是项目自研 OTC 协议方言，
+> 与 JGRPP 原生 wire/版本号不二进制兼容，**JGRPP 客户端不能直接加它**。
+> 要拿客户端实测，请连 JGRPP 专用服（默认 3979）。
+
+## 历史说明
+
+本目录曾短暂放过一个 Rust 写的 `otc-client`（协议冒烟测试），
+但那不是「客户端」——它只验证服务器握手。已按架构意图移除
+（见 git 历史 `9d3292a`）。真正的客户端就是上面这个 JGRPP 游戏。

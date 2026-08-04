@@ -24,9 +24,6 @@ members = [
     "crates/otc-bench",
     "crates/otc-link-smoke",
     "crates/otc-jgrpp-bridge",
-
-    # Standalone game client
-    "client",
 ]
 default-members = ["crates/otc-standalone", "crates/otc-engine"]
 
