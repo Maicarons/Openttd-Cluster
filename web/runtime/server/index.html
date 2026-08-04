@@ -53,6 +53,7 @@
           <div class="otc-map">
             <canvas id="mapCanvas" width="256" height="256" role="img" aria-label="地图预览"></canvas>
             <div class="otc-map-caption" id="mapCaption">加载中…</div>
+            <div class="otc-map-legend" id="mapLegend"></div>
           </div>
           <dl class="otc-kv" style="margin-top:14px">
             <dt>地图尺寸</dt><dd id="mapSizeKv">-</dd>
@@ -129,40 +130,116 @@
         return year + "-" + String(m + 1).padStart(2, "0") + "-" + String(day).padStart(2, "0");
       }
 
+      // Colours taken verbatim from OpenTTD/JGRPP smallmap palette
+      // (src/table/palettes.h + src/table/heightmap_colours.h + palette_func.h).
+      const OTC_WATER = [28, 68, 140];   // PC_WATER 0xC9  — smallmap sea/water
+      const OTC_LAND  = [64, 112, 12];   // green scheme default_colour 0x54
+      // Green height ramp (palette indices 0x58 -> 0x5F), low land -> high land.
+      const OTC_GREEN = [
+        [28, 52, 24], [44, 68, 32], [60, 88, 48], [80, 104, 60],
+        [104, 124, 76], [128, 148, 92], [152, 176, 108], [180, 204, 124]
+      ];
+      const OTC_SNOW  = [232, 236, 244];
+      const OTC_ROCK  = [120, 124, 132];
+      const OTC_SAND  = [200, 184, 128];
+      // Toyland uses its own pastel palette.
+      const OTC_TOY = {
+        water: [88, 168, 240],
+        land:  [124, 200, 76],
+        alt:   [252, 156, 160]
+      };
+
       function drawMiniMap(map) {
         const canvas = document.getElementById("mapCanvas");
         if (!canvas) return;
         const ctx = canvas.getContext("2d");
-        const W = canvas.width, H = canvas.height, GRID = 64;
-        const cw = W / GRID, ch = H / GRID;
-        const seed = ((map.landscape.charCodeAt(0) || 1) * 131 + map.map_width * 7 + map.map_height) | 0;
-        const palettes = {
-          temperate: ["#2b6cb0", "#6aa05a", "#4a7c2c", "#2f5e1f", "#c9a66b"],
-          arctic:    ["#2b6cb0", "#e8eef2", "#9aa6b2", "#5c8a3a", "#c9a66b"],
-          tropic:    ["#1f6f8b", "#d9c27a", "#3f7d3a", "#2c5e2a", "#c9a66b"],
-          toyland:   ["#7aa6d6", "#f2c14e", "#8ed081", "#e07a5f", "#c9a66b"],
-        };
-        const pal = palettes[map.landscape] || palettes.temperate;
-        function hash(x, y) {
-          let h = (x * 374761393 + y * 668265263 + seed * 982451653) | 0;
-          h = Math.imul(h ^ (h >> 13), 1274126177);
-          return ((h ^ (h >> 16)) >>> 0) / 4294967295;
+        const W = canvas.width, H = canvas.height;
+        const mw = map.map_width || 256, mh = map.map_height || 256;
+        const cw = W / mw, ch = H / mh;
+        const land = map.landscape || "temperate";
+
+        // Deterministic hash -> [0,1). Seeded by landscape + map size so the
+        // preview is stable across refreshes (matches how a real map is fixed).
+        const seed = ((land.charCodeAt(0) || 1) * 1009 + mw * 7 + mh * 13 + 1) | 0;
+        function rnd(x, y) {
+          let n = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 982451653)) | 0;
+          n = Math.imul(n ^ (n >>> 13), 1274126177);
+          return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
         }
-        for (let y = 0; y < GRID; y++) {
-          for (let x = 0; x < GRID; x++) {
-            const dx = x / GRID - 0.5, dy = y / GRID - 0.5;
-            const dist = Math.sqrt(dx * dx + dy * dy) * 2;
-            const n = hash(x, y);
-            let idx;
-            if (dist > 0.9 && n < 0.55) idx = 0;
-            else if (n < 0.15) idx = 0;
-            else if (n < 0.32) idx = 1;
-            else if (n < 0.74) idx = 2;
-            else if (n < 0.9) idx = 3;
-            else idx = 4;
-            ctx.fillStyle = pal[idx];
-            ctx.fillRect(Math.floor(x * cw), Math.floor(y * ch), Math.ceil(cw), Math.ceil(ch));
+        // Bilinearly-interpolated value noise.
+        function noise(x, y) {
+          const xi = Math.floor(x), yi = Math.floor(y);
+          const xf = x - xi, yf = y - yi;
+          const tl = rnd(xi, yi), tr = rnd(xi + 1, yi);
+          const bl = rnd(xi, yi + 1), br = rnd(xi + 1, yi + 1);
+          const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+          const top = tl + (tr - tl) * u, bot = bl + (br - bl) * u;
+          return top + (bot - top) * v;
+        }
+        // Fractal Brownian motion (multiple octaves) -> natural-looking terrain.
+        function fbm(x, y) {
+          let f = 0, amp = 0.5, freq = 1;
+          for (let o = 0; o < 5; o++) { f += amp * noise(x * freq, y * freq); freq *= 2; amp *= 0.5; }
+          return f;
+        }
+
+        const SEA = 0.40;        // normalised sea level
+        const SNOW_LINE = 0.82;  // normalised height where snow begins (arctic)
+
+        const img = ctx.createImageData(W, H);
+        const data = img.data;
+        for (let py = 0; py < H; py++) {
+          for (let px = 0; px < W; px++) {
+            const x = Math.min(mw - 1, Math.floor(px / cw));
+            const y = Math.min(mh - 1, Math.floor(py / ch));
+            // Base terrain from fractal noise, biased so map edges tend to water
+            // (default OpenTTD has water borders / infinite-water edge mode).
+            const nx = x / mw * 6, ny = y / mh * 6;
+            let h = fbm(nx, ny);
+            const dx = x / mw - 0.5, dy = y / mh - 0.5;
+            const d = Math.sqrt(dx * dx + dy * dy) * 1.35;
+            h = h * 0.72 + (0.5 - d * 0.55);
+
+            let col;
+            if (h < SEA) {
+              col = (land === "toyland") ? OTC_TOY.water : OTC_WATER;
+            } else {
+              const t = Math.min(1, (h - SEA) / (1 - SEA)); // 0..1 above sea
+              if (land === "toyland") {
+                col = (t > 0.7 && rnd(x * 7, y * 7) < 0.4) ? OTC_TOY.alt : OTC_TOY.land;
+              } else if (land === "arctic") {
+                if (h > SNOW_LINE) col = OTC_SNOW;
+                else if (t > 0.7) col = OTC_ROCK;
+                else col = OTC_GREEN[Math.min(OTC_GREEN.length - 1, Math.floor(t * OTC_GREEN.length))];
+              } else if (land === "tropic") {
+                // Arid lowlands become desert; otherwise lush green.
+                col = (t < 0.16 && rnd(x * 5, y * 5) < 0.55) ? OTC_SAND
+                    : OTC_GREEN[Math.min(OTC_GREEN.length - 1, Math.floor(t * OTC_GREEN.length))];
+              } else {
+                col = OTC_GREEN[Math.min(OTC_GREEN.length - 1, Math.floor(t * OTC_GREEN.length))];
+              }
+            }
+            const o = (py * W + px) * 4;
+            data[o] = col[0]; data[o + 1] = col[1]; data[o + 2] = col[2]; data[o + 3] = 255;
           }
+        }
+        ctx.putImageData(img, 0, 0);
+      }
+
+      // One-time legend: water + low/high land, using the same palette as the map.
+      function buildLegend() {
+        const el = document.getElementById("mapLegend");
+        if (!el || el.childElementCount) return;
+        const items = [
+          { c: OTC_WATER, t: "海/水" },
+          { c: OTC_GREEN[0], t: "低地" },
+          { c: OTC_GREEN[OTC_GREEN.length - 1], t: "高地" }
+        ];
+        for (const it of items) {
+          const s = document.createElement("span");
+          s.className = "otc-legend-item";
+          s.innerHTML = '<i style="background:rgb(' + it.c[0] + ',' + it.c[1] + ',' + it.c[2] + ')"></i>' + it.t;
+          el.appendChild(s);
         }
       }
 
@@ -208,6 +285,7 @@
       }
 
       document.getElementById("refreshBtn").addEventListener("click", refresh);
+      buildLegend();
       refresh();
       setInterval(refresh, 5000);
     });

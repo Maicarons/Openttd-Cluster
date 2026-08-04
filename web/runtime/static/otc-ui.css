@@ -141,6 +141,29 @@ body.otc-body {
   font-size: 13px;
 }
 
+.otc-map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--otc-muted);
+}
+
+.otc-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.otc-legend-item i {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid rgba(0, 0, 0, .18);
+  display: inline-block;
+}
+
 .otc-kv {
   display: grid;
   grid-template-columns: 150px minmax(0, 1fr);
