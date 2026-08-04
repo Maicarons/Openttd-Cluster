@@ -38,6 +38,7 @@ export default defineConfig({
             text: "Reference",
             items: [
               { text: "Game Protocol", link: "/protocol-game" },
+              { text: "Admin Protocol", link: "/protocol-admin" },
               { text: "State Machine", link: "/server-state-machine" },
               { text: "FFI", link: "/ffi" },
               { text: "Linking", link: "/linking" },
@@ -65,6 +66,7 @@ export default defineConfig({
               items: [
                 { text: "Architecture", link: "/architecture" },
                 { text: "Protocol", link: "/protocol-game" },
+                { text: "Admin Protocol", link: "/protocol-admin" },
                 { text: "State Machine", link: "/server-state-machine" },
                 { text: "FFI", link: "/ffi" },
                 { text: "Linking", link: "/linking" },
@@ -93,6 +95,7 @@ export default defineConfig({
             text: "参考",
             items: [
               { text: "游戏协议", link: "/zh/protocol-game" },
+              { text: "管理协议", link: "/zh/protocol-admin" },
               { text: "状态机", link: "/zh/server-state-machine" },
               { text: "FFI", link: "/zh/ffi" },
               { text: "链接", link: "/zh/linking" },
@@ -120,6 +123,7 @@ export default defineConfig({
               items: [
                 { text: "架构", link: "/zh/architecture" },
                 { text: "协议", link: "/zh/protocol-game" },
+                { text: "管理协议", link: "/zh/protocol-admin" },
                 { text: "状态机", link: "/zh/server-state-machine" },
                 { text: "FFI", link: "/zh/ffi" },
                 { text: "链接", link: "/zh/linking" },

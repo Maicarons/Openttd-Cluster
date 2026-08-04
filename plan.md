@@ -408,8 +408,8 @@ otc-engine → game-server → proto-game → constants
 | 现有 crate | 处置 |
 |------------|------|
 | `protocol` JSON 控制面 | 可演化为 `otc-cluster` 节点协议，或重写 |
-| `controller` / `worker` / `gateway` 外置进程 | **非终态**；逻辑可移植进 `otc-cluster` + 一体进程 |
-| `scheduler` / `storage` / `monitoring` | 保留思路，迁入 engine 内 |
+| `controller` / `worker` / `gateway` 外置进程 (`crates/otc-legacy`) | **已移除**（2026-08-05）：逻辑并入 `otc-cluster` 与一体 `otc-engine` |
+| `scheduler` / `monitoring` (`crates/monitoring`) | **已移除**（2026-08-05）；指标由活跃 crate `otc-metrics` 内嵌 engine 提供（`storage` 即活跃 `otc-storage`） |
 | `cli` | 保留为运维工具，可选连本机 Admin/集群 API |
 
 **计划执行时以本文 Phase 0–3 为最高优先级，不再扩展外置代理架构。**

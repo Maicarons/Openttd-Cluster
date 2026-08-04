@@ -50,9 +50,15 @@
       <section class="otc-grid two" style="margin-top:14px">
         <div class="otc-panel">
           <h2>地图信息</h2>
-          <div class="otc-map"></div>
+          <div class="otc-map">
+            <canvas id="mapCanvas" width="256" height="256" role="img" aria-label="地图预览"></canvas>
+            <div class="otc-map-caption" id="mapCaption">加载中…</div>
+          </div>
           <dl class="otc-kv" style="margin-top:14px">
+            <dt>地图尺寸</dt><dd id="mapSizeKv">-</dd>
+            <dt>地形</dt><dd id="landscapeKv">-</dd>
             <dt>日期</dt><dd id="calendarValue">-</dd>
+            <dt>起始日期</dt><dd id="calendarStartValue">-</dd>
             <dt>游戏脚本</dt><dd id="scriptValue">-</dd>
             <dt>NewGRF 数量</dt><dd id="grfValue">-</dd>
           </dl>
@@ -107,6 +113,59 @@
         return String(value || 0) + " B";
       }
 
+      function landscapeLabel(key) {
+        return ({ temperate: "温带", arctic: "寒带", tropic: "热带", toyland: "玩具大陆" })[key] || key;
+      }
+
+      function otdDate(days) {
+        if (days == null) return "-";
+        let d = days, year = 1920;
+        const leap = (y) => (y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)) ? 366 : 365;
+        while (d >= leap(year)) { d -= leap(year); year++; }
+        const ml = [31, (leap(year) === 366 ? 29 : 28), 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        let m = 0;
+        while (d >= ml[m]) { d -= ml[m]; m++; }
+        const day = d + 1;
+        return year + "-" + String(m + 1).padStart(2, "0") + "-" + String(day).padStart(2, "0");
+      }
+
+      function drawMiniMap(map) {
+        const canvas = document.getElementById("mapCanvas");
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+        const W = canvas.width, H = canvas.height, GRID = 64;
+        const cw = W / GRID, ch = H / GRID;
+        const seed = ((map.landscape.charCodeAt(0) || 1) * 131 + map.map_width * 7 + map.map_height) | 0;
+        const palettes = {
+          temperate: ["#2b6cb0", "#6aa05a", "#4a7c2c", "#2f5e1f", "#c9a66b"],
+          arctic:    ["#2b6cb0", "#e8eef2", "#9aa6b2", "#5c8a3a", "#c9a66b"],
+          tropic:    ["#1f6f8b", "#d9c27a", "#3f7d3a", "#2c5e2a", "#c9a66b"],
+          toyland:   ["#7aa6d6", "#f2c14e", "#8ed081", "#e07a5f", "#c9a66b"],
+        };
+        const pal = palettes[map.landscape] || palettes.temperate;
+        function hash(x, y) {
+          let h = (x * 374761393 + y * 668265263 + seed * 982451653) | 0;
+          h = Math.imul(h ^ (h >> 13), 1274126177);
+          return ((h ^ (h >> 16)) >>> 0) / 4294967295;
+        }
+        for (let y = 0; y < GRID; y++) {
+          for (let x = 0; x < GRID; x++) {
+            const dx = x / GRID - 0.5, dy = y / GRID - 0.5;
+            const dist = Math.sqrt(dx * dx + dy * dy) * 2;
+            const n = hash(x, y);
+            let idx;
+            if (dist > 0.9 && n < 0.55) idx = 0;
+            else if (n < 0.15) idx = 0;
+            else if (n < 0.32) idx = 1;
+            else if (n < 0.74) idx = 2;
+            else if (n < 0.9) idx = 3;
+            else idx = 4;
+            ctx.fillStyle = pal[idx];
+            ctx.fillRect(Math.floor(x * cw), Math.floor(y * ch), Math.ceil(cw), Math.ceil(ch));
+          }
+        }
+      }
+
       async function refresh() {
         try {
           const [server, players, map] = await Promise.all([
@@ -123,9 +182,15 @@
           document.getElementById("mapSizeValue").textContent = map.map_width + "x" + map.map_height;
           document.getElementById("mapTypeValue").textContent = map.landscape;
           document.getElementById("bytesValue").textContent = fmtBytes(server.metrics.bytes_tx);
-          document.getElementById("calendarValue").textContent = map.calendar_date;
+          document.getElementById("calendarValue").textContent = otdDate(map.calendar_date);
           document.getElementById("scriptValue").textContent = map.gamescript_name || "未启用";
           document.getElementById("grfValue").textContent = map.newgrfs.length;
+          document.getElementById("mapSizeKv").textContent = map.map_width + " × " + map.map_height;
+          document.getElementById("landscapeKv").textContent = landscapeLabel(map.landscape);
+          document.getElementById("calendarStartValue").textContent = otdDate(map.calendar_start);
+          drawMiniMap(map);
+          document.getElementById("mapCaption").textContent =
+            map.map_width + " × " + map.map_height + " · " + landscapeLabel(map.landscape);
           document.getElementById("revisionValue").textContent = server.revision;
           document.getElementById("gamePortValue").textContent = server.game_port;
           document.getElementById("adminPortValue").textContent = server.admin_port;

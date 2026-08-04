@@ -29,3 +29,10 @@ refs/
 target/openttd-otc-src/
 # local large upstream clones may stay untracked if desired
 # refs/ is optional to commit as submodule
+
+# WorkBuddy agent memory (local, do not commit)
+.workbuddy/
+
+# FFI link-smoke build artifacts (produced by cpp-bridge/link-smoke)
+otc_link_smoke.exe
+cpp-bridge/link-smoke/otc_link_smoke.exe

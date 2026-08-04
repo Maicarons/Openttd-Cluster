@@ -43,8 +43,9 @@ impl Default for NetworkServerGameInfo {
             gamescript_version: -1,
             gamescript_name: String::new(),
             grfs: vec![],
-            calendar_date: 365 * 1950, // rough days-since-year-0 style placeholder
-            calendar_start: 365 * 1950,
+            // OpenTTD epoch: day 0 = 1920-01-01. 10958 days == 1950-01-01 (30y, 8 leap days).
+            calendar_date: 10958,
+            calendar_start: 10958,
             companies_max: 15,
             companies_on: 0,
             server_name: "OpenTTD Cluster".into(),

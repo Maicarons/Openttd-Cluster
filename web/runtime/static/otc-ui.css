@@ -117,24 +117,28 @@ body.otc-body {
 }
 
 .otc-map {
-  min-height: 260px;
   border: 1px solid #c7d6cf;
   border-radius: 6px;
-  background:
-    linear-gradient(90deg, rgba(255,255,255,.32) 1px, transparent 1px),
-    linear-gradient(rgba(255,255,255,.32) 1px, transparent 1px),
-    linear-gradient(135deg, #78a976, #c9b565 48%, #5f9ab0);
-  background-size: 28px 28px, 28px 28px, auto;
-  position: relative;
-  overflow: hidden;
+  background: var(--otc-soft);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
 }
 
-.otc-map::after {
-  content: "";
-  position: absolute;
-  inset: 24px 34px;
-  border: 3px solid rgba(18, 37, 31, .24);
-  transform: rotate(-8deg);
+.otc-map canvas {
+  width: 100%;
+  max-width: 280px;
+  height: auto;
+  border-radius: 6px;
+  image-rendering: pixelated;
+  box-shadow: 0 4px 14px rgba(19, 35, 30, .12);
+}
+
+.otc-map-caption {
+  color: var(--otc-muted);
+  font-size: 13px;
 }
 
 .otc-kv {
