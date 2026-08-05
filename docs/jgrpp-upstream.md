@@ -131,7 +131,7 @@ Then verify both automated and manual paths:
 
 ```powershell
 cargo test --workspace
-cargo run -p otc-standalone -- --smoke-existing --strict-auth --game-port 13979 --admin-port 13977
+cargo run -p otc-link-smoke -- --protocol --strict
 ```
 
 Manual validation is required before calling a new JGRPP baseline supported:

@@ -44,7 +44,7 @@ description: 如何把打过补丁的 JGRPP 客户端和 OTC 一起使用。
 对已经运行着的主程序执行自检：
 
 ```powershell
-cargo run -p otc-standalone -- --smoke-existing --strict-auth --game-port 13979 --admin-port 13977
+cargo run -p otc-link-smoke -- --protocol --strict
 ```
 
 预期结果：

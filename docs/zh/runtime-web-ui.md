@@ -7,10 +7,10 @@ description: OTC 服务运行后提供的服务器详情端和管理员管理端
 
 运行时 Web 端由正在运行的 OTC 进程提供，和这个 VitePress 文档站是两个东西。
 
-启动 `otc-standalone` 时打开 Web 端口：
+启动 `otc-link-smoke` 时打开 Web 端口：
 
 ```powershell
-cargo run -p otc-standalone -- --bind 127.0.0.1 --game-port 3979 --admin-port 3977 --web-port 9180 --snapshot-dir data/snapshots
+cargo run -p otc-link-smoke -- --protocol   # web UI served on its web port
 ```
 
 然后打开：

@@ -20,12 +20,11 @@ members = [
     "crates/otc-engine",
 
     # Entry points and support tooling
-    "crates/otc-standalone",
     "crates/otc-bench",
     "crates/otc-link-smoke",
     "crates/otc-jgrpp-bridge",
 ]
-default-members = ["crates/otc-standalone", "crates/otc-engine"]
+default-members = ["crates/otc-engine"]
 
 [workspace.package]
 version = "0.3.0"
@@ -33,7 +32,7 @@ edition = "2021"
 license = "GPL-2.0-only"
 authors = ["OpenTTD Cluster Contributors"]
 repository = "https://github.com/Maicarons/Openttd-Cluster"
-description = "Rust JGRPP 0.73.0 OTC protocol/server-runtime prototype with patched-client handshake and cluster capabilities"
+description = "otc: a JGRPP fork. Single binary (client + dedicated server) with a Rust server runtime (admin, metrics, cluster, web, snapshot/command bridges) FFI-linked into the game"
 rust-version = "1.75"
 
 [workspace.dependencies]

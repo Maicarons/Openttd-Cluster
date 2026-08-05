@@ -1,38 +1,53 @@
 ﻿// Thin C++ bridge stubs for OpenTTD main loop integration.
+#include "otc_bridge.h"
 #include "otc_ffi.h"
 
 #include <cstdlib>
+#include <cstring>
+#include <string>
 
-static const char *OtcReadEnv(const char *name, char **owned_value) {
+static std::string OtcGetEnv(const char *name) {
 #ifdef _WIN32
-    *owned_value = nullptr;
+    char *buf = nullptr;
     size_t len = 0;
-    if (_dupenv_s(owned_value, &len, name) != 0 || *owned_value == nullptr) {
-        return nullptr;
+    if (_dupenv_s(&buf, &len, name) != 0 || buf == nullptr) {
+        return std::string();
     }
-    return *owned_value;
+    std::string result(buf);
+    std::free(buf);
+    return result;
 #else
-    (void)owned_value;
-    return std::getenv(name);
+    const char *v = std::getenv(name);
+    return v != nullptr ? std::string(v) : std::string();
 #endif
 }
 
 static uint16_t OtcReadPort(const char *name, uint16_t fallback) {
-    char *owned_value = nullptr;
-    const char *value = OtcReadEnv(name, &owned_value);
-    if (value == nullptr || *value == '\0') {
-        std::free(owned_value);
+    const std::string value = OtcGetEnv(name);
+    if (value.empty()) {
         return fallback;
     }
 
     char *end = nullptr;
-    unsigned long parsed = std::strtoul(value, &end, 10);
-    if (end == value || *end != '\0' || parsed == 0 || parsed > 65535) {
-        std::free(owned_value);
+    unsigned long parsed = std::strtoul(value.c_str(), &end, 10);
+    if (end == value.c_str() || *end != '\0' || parsed == 0 || parsed > 65535) {
         return fallback;
     }
-    std::free(owned_value);
     return static_cast<uint16_t>(parsed);
+}
+
+static bool OtcReadBool(const char *name, bool fallback) {
+    const std::string value = OtcGetEnv(name);
+    if (value.empty()) {
+        return fallback;
+    }
+    if (value == "1" || value == "true" || value == "yes" || value == "on") {
+        return true;
+    }
+    if (value == "0" || value == "false" || value == "no" || value == "off") {
+        return false;
+    }
+    return fallback;
 }
 
 bool OtcServerStart(uint16_t game_port, uint16_t admin_port, const char *name) {
@@ -40,9 +55,23 @@ bool OtcServerStart(uint16_t game_port, uint16_t admin_port, const char *name) {
     return otc_server_init(game_port, admin_port, name, 0) == 0;
 }
 
+// Default startup used by patch 0004 (OnStartGame / GameLoop). Reads OTC_*
+// environment variables and delegates to the extended init so the advanced
+// server features are lit up:
+//   - Metrics HTTP is enabled by default on 9100 (set OTC_METRICS_PORT=0 to disable).
+//   - Cluster is opt-in via OTC_CLUSTER=1 (OTC_CLUSTER_PORT defaults to 7900).
+//   - Snapshot store is opt-in via OTC_SNAPSHOT_DIR=<path>.
 bool OtcServerStartDefault(const char *name) {
-    return OtcServerStart(OtcReadPort("OTC_GAME_PORT", 3979),
-                          OtcReadPort("OTC_ADMIN_PORT", 3977), name);
+    uint16_t game_port = OtcReadPort("OTC_GAME_PORT", 3979);
+    uint16_t admin_port = OtcReadPort("OTC_ADMIN_PORT", 3977);
+    uint16_t metrics_port = OtcReadPort("OTC_METRICS_PORT", 9100);
+    bool cluster = OtcReadBool("OTC_CLUSTER", false);
+    uint16_t cluster_port = OtcReadPort("OTC_CLUSTER_PORT", 7900);
+    std::string snapshot_dir = OtcGetEnv("OTC_SNAPSHOT_DIR");
+
+    return OtcServerStartEx(game_port, admin_port, name, metrics_port, cluster,
+                            cluster_port,
+                            snapshot_dir.empty() ? nullptr : snapshot_dir.c_str());
 }
 
 bool OtcServerStartEx(uint16_t game_port, uint16_t admin_port, const char *name,

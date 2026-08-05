@@ -51,7 +51,7 @@ cargo run -p otc-bench --release -- --clients $Clients --rounds $Rounds --frames
    - map download wall time
    - server frame tick CPU
    - admin rcon latency
-5. Compare with OTC `otc-standalone --smoke` + bench numbers above
+5. Compare with OTC `otc-link-smoke --protocol` + bench numbers above
 
 ## Notes
 - OTC Rust path owns networking only; full sim still C++ when linked.

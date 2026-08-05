@@ -411,8 +411,9 @@ otc-engine → game-server → proto-game → constants
 | `controller` / `worker` / `gateway` 外置进程 (`crates/otc-legacy`) | **已移除**（2026-08-05）：逻辑并入 `otc-cluster` 与一体 `otc-engine` |
 | `scheduler` / `monitoring` (`crates/monitoring`) | **已移除**（2026-08-05）；指标由活跃 crate `otc-metrics` 内嵌 engine 提供（`storage` 即活跃 `otc-storage`） |
 | `cli` | 保留为运维工具，可选连本机 Admin/集群 API |
+| `otc-standalone` 独立 Rust 服务器 | **已移除**（2026-08-05 重构）：说 OTC 私有协议、stock 客户端连不上，与「server=同体二进制」冲突；协议自测迁入 `otc-link-smoke` |
 
-**计划执行时以本文 Phase 0–3 为最高优先级，不再扩展外置代理架构。**
+**服务器 = 同体 fork 二进制**：`otc`（`openttd -D`）即专用服，Rust `otc-engine` 经 FFI 烤入提供高级功能。计划执行以本文 Phase 0–3 为最高优先级，不再扩展外置代理架构。
 
 ---
 

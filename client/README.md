@@ -1,4 +1,4 @@
-# client/ — OTC Cluster 的客户端
+# client/ — otc（JGRPP fork）客户端
 
 > **真正的客户端就是带 OTC 补丁的 JGRPP 游戏本体（`openttd.exe`）。**
 > 它不是本仓库用 Rust 重写的东西——本项目只重写**服务器侧**网络栈，
@@ -62,9 +62,9 @@ cd target/jgrpp-otc-build && ./openttd -n host:port
 |--------|----------------------------|
 | OTC+JGRPP 一体（`-D` 专用服） | ✅ 必须可玩 |
 
-> 注：纯 Rust 的 `otc-standalone` 用的是项目自研 OTC 协议方言，
-> 与 JGRPP 原生 wire/版本号不二进制兼容，**JGRPP 客户端不能直接加它**。
-> 要拿客户端实测，请连 JGRPP 专用服（默认 3979）。
+> 注：本项目没有独立的 Rust 服务器进程。服务端就是上面这个 fork 二进制
+> （`-D` 专用服）。端到端协议自测请用 `cargo run -p otc-link-smoke -- --protocol`。
+> 拿客户端实测，请连 JGRPP 专用服（默认 3979）。
 
 ## 历史说明
 

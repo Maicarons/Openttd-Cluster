@@ -607,7 +607,16 @@ dependencies = [
 name = "otc-link-smoke"
 version = "0.3.0"
 dependencies = [
+ "anyhow",
+ "clap",
+ "otc-constants",
+ "otc-crypto",
+ "otc-engine",
  "otc-ffi",
+ "otc-proto-admin",
+ "otc-proto-game",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -635,23 +644,6 @@ dependencies = [
  "bytes",
  "otc-constants",
  "thiserror",
-]
-
-[[package]]
-name = "otc-standalone"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "clap",
- "otc-constants",
- "otc-crypto",
- "otc-engine",
- "otc-proto-admin",
- "otc-proto-game",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "uuid",
 ]
 
 [[package]]

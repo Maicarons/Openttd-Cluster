@@ -32,7 +32,7 @@ OTC 的目标是跟随当前 JGRPP。现有补丁目录是已验证基线；维�
 把服务器跑在本地端口上：
 
 ```powershell
-cargo run -p otc-standalone -- --bind 127.0.0.1 --game-port 3979 --admin-port 3977 --strict-auth
+cargo run -p otc-link-smoke -- --protocol --strict
 ```
 
 这样会得到：
@@ -44,7 +44,7 @@ cargo run -p otc-standalone -- --bind 127.0.0.1 --game-port 3979 --admin-port 39
 如果要快速自检后退出：
 
 ```powershell
-cargo run -p otc-standalone -- --smoke --bind 127.0.0.1 --game-port 13979 --admin-port 13977
+cargo run -p otc-link-smoke -- --protocol
 ```
 
 ## 打过补丁的 JGRPP 主程序
@@ -76,7 +76,7 @@ Start-Process target\jgrpp-otc-client-build\RelWithDebInfo\openttd.exe -Argument
 对已经运行着的主程序执行自检：
 
 ```powershell
-cargo run -p otc-standalone -- --smoke-existing --strict-auth --game-port 13979 --admin-port 13977
+cargo run -p otc-link-smoke -- --protocol --strict
 ```
 
 预期输出：

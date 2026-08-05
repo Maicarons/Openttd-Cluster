@@ -91,7 +91,7 @@ C->S  ClientMapOk
 S->C  ServerClientJoined
 ```
 
-`ServerClientJoined` 之后连接进入实时状态。独立 MVP 在 `--smoke` 和本地测试时可能走简化路径，认证/加密包携带占位（空）负载；生产加密路径由 `otc-crypto` 实现，详见 [crypto.md](./crypto.md)。
+`ServerClientJoined` 之后连接进入实时状态。独立 MVP 在 `otc-link-smoke --protocol` 和本地测试时可能走简化路径，认证/加密包携带占位（空）负载；生产加密路径由 `otc-crypto` 实现，详见 [crypto.md](./crypto.md)。
 
 ## 实时流程
 

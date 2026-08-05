@@ -82,7 +82,7 @@ S->C  ServerEnableEncryption
 
 - 所有密钥材料（`X25519KeyPair`、`DerivedKeys`、`SessionCipher` 上下文）在
   drop 时通过 `crypto_wipe` 清零。
-- 独立 MVP 在 `--smoke` / 本地运行时会跳过真实握手；此时认证/加密包携带占位
+- 独立 MVP 在 `otc-link-smoke --protocol` / 本地运行时会跳过真实握手；此时认证/加密包携带占位
   （空）负载。生产路径使用上面的完整流程。
 
 ## 参考

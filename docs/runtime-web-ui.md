@@ -7,10 +7,10 @@ description: Server detail and admin web interfaces exposed by a running OTC ser
 
 The runtime web UI is served by the running OTC process. It is separate from this VitePress documentation site.
 
-Start `otc-standalone` with the web port enabled:
+Start `otc-link-smoke --protocol` (web UI on its web port):
 
 ```powershell
-cargo run -p otc-standalone -- --bind 127.0.0.1 --game-port 3979 --admin-port 3977 --web-port 9180 --snapshot-dir data/snapshots
+cargo run -p otc-link-smoke -- --protocol   # web UI served on its web port
 ```
 
 Then open:

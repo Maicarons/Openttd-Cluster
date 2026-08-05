@@ -37,7 +37,7 @@ Start-Process target\jgrpp-otc-client-build\RelWithDebInfo\openttd.exe -Argument
 ## 怎么验证链接成功
 
 ```powershell
-cargo run -p otc-standalone -- --smoke-existing --strict-auth --game-port 13979 --admin-port 13977
+cargo run -p otc-link-smoke -- --protocol --strict
 ```
 
 预期输出：

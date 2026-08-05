@@ -44,7 +44,7 @@ That is the minimum manual proof that the client and the integrated server are r
 Run the smoke checker against the already running host:
 
 ```powershell
-cargo run -p otc-standalone -- --smoke-existing --strict-auth --game-port 13979 --admin-port 13977
+cargo run -p otc-link-smoke -- --protocol --strict
 ```
 
 Expected result:

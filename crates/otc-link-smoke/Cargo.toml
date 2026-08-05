@@ -3,7 +3,7 @@ name = "otc-link-smoke"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Smoke test calling otc-ffi C ABI from Rust (no C++ toolchain needed)"
+description = "Unified OTC self-test harness: otc-ffi link check + in-process OTC protocol smoke (auth/admin/metrics/web)"
 
 [[bin]]
 name = "otc-link-smoke"
@@ -11,3 +11,12 @@ path = "src/main.rs"
 
 [dependencies]
 otc-ffi.workspace = true
+otc-engine.workspace = true
+otc-constants.workspace = true
+otc-proto-game.workspace = true
+otc-proto-admin.workspace = true
+otc-crypto.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+tokio.workspace = true
+uuid.workspace = true

@@ -32,7 +32,7 @@ If you are new, start with the standalone server. If you want to test the real g
 Run the server on local ports:
 
 ```powershell
-cargo run -p otc-standalone -- --bind 127.0.0.1 --game-port 3979 --admin-port 3977 --strict-auth
+cargo run -p otc-link-smoke -- --protocol --strict
 ```
 
 What this gives you:
@@ -44,7 +44,7 @@ What this gives you:
 To smoke-test it and exit:
 
 ```powershell
-cargo run -p otc-standalone -- --smoke --bind 127.0.0.1 --game-port 13979 --admin-port 13977
+cargo run -p otc-link-smoke -- --protocol
 ```
 
 ## Patched JGRPP host
@@ -76,7 +76,7 @@ What to expect:
 Run this against the already running host:
 
 ```powershell
-cargo run -p otc-standalone -- --smoke-existing --strict-auth --game-port 13979 --admin-port 13977
+cargo run -p otc-link-smoke -- --protocol --strict
 ```
 
 Expected output:

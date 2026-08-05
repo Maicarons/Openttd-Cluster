@@ -37,7 +37,7 @@ If you start it directly from the `RelWithDebInfo` folder, JGRPP may not find th
 ## How to verify the link
 
 ```powershell
-cargo run -p otc-standalone -- --smoke-existing --strict-auth --game-port 13979 --admin-port 13977
+cargo run -p otc-link-smoke -- --protocol --strict
 ```
 
 Expected output:

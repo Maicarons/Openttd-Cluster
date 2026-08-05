@@ -1,57 +1,111 @@
-# OpenTTD Cluster
+# otc — a JGRPP fork with a Rust server runtime
 
-OpenTTD Cluster is a Rust server project for OpenTTD, built around JGRPP multiplayer support.
-The current maintained JGRPP baseline is documented in the guide pages, and the project is intended
-to keep supporting later JGRPP releases. The game simulation still runs in C++, while
-Rust handles the network server, admin port, metrics, storage, and cluster-facing services.
+`otc` is a **fork of JGRPP** (OpenTTD/JGRPP multiplayer patchpack). Like JGRPP, it
+ships as a **single binary** that is both the **client** (GUI) and the
+**dedicated server** (`-D`). On top of the game, a **Rust server runtime**
+(`otc-engine`, compiled to a staticlib) is FFI-linked into the same binary and
+provides the advanced server-side features this project exists for:
 
-If you want the practical path, start here:
+- **Admin** (Admin v3 / RCON) and **Metrics** (Prometheus)
+- **Cluster** (multi-node world directory, scheduling, failover)
+- **Web control panel** (runtime UI on the configured web port)
+- **Snapshot bridge** and **command bus** into the C++ simulation
 
-- [Downloads](docs/download.md)
-- [Start Guide](docs/getting-started.md)
-- [JGRPP Client Guide](docs/jgrpp-otc-client.md)
-- [Runtime Web UI](docs/runtime-web-ui.md)
-- [Track JGRPP Upstream](docs/jgrpp-upstream.md)
-- [Architecture](docs/architecture.md)
-- [How the server works](docs/server-state-machine.md)
+The game simulation itself stays in C++ (OpenTTD's deterministic lockstep). The
+Rust side drives networking, admin, metrics, cluster control, and the web UI, and
+talks to the simulation through the snapshot/command bridges. This is exactly the
+"one program" end state described in [`plan.md`](plan.md).
 
-## What this project is for
+> There is **no separate Rust server process**. The server *is* the fork binary.
+> A pure-Rust `otc-standalone` server used to exist for protocol testing, but it
+> spoke a private OTC dialect that stock JGRPP clients cannot join, so it has been
+> removed. Use `otc-link-smoke` for end-to-end protocol self-tests instead.
 
-- Run an OpenTTD/JGRPP dedicated server with a Rust runtime around it.
-- Keep the simulation side in the original game code.
-- Make the server easier to observe, automate, and later distribute across nodes.
-- Keep the project aligned with newer JGRPP releases instead of stopping at one baseline.
+## Fork model
 
-## What already works
+The fork's source of truth is two parts:
 
-- Standalone OTC server for local protocol testing.
-- Integrated MSVC build that links the Rust runtime into a patched JGRPP host.
-- Native JGRPP server, OTC game port, and OTC admin port can run in one process.
-- Automated smoke tests for the standalone server and the integrated host-link path.
+| Path | Role |
+|------|------|
+| `refs/jgrpp/` | Pristine upstream JGRPP v0.73.0 (reference, git-ignored) |
+| `patches/jgrpp-0.73.0/` | The 5 OTC patches that turn JGRPP into `otc` (revision handshake, snapshot bridge, raw command bridge, FFI host integration, version metadata) |
 
-## Quick commands
+`scripts/prepare_otc_fork.ps1` applies the patches onto a copy of `refs/jgrpp` to
+produce the build source; `scripts/build_native_otc.bat` compiles it (MSVC) with
+`OTC_SERVER=ON`, linking `otc-engine` into `openttd.exe`.
+
+## Build
 
 ```powershell
-cargo test --workspace
-cargo run -p otc-standalone -- --smoke --bind 127.0.0.1 --game-port 13979 --admin-port 13977
-cargo run -p otc-standalone -- --smoke-existing --strict-auth --game-port 13979 --admin-port 13977
+# 1) prepare patched fork source from refs/jgrpp + patches/
+powershell -File scripts/prepare_otc_fork.ps1
+# 2) compile (MSVC x64, links Rust runtime)
+scripts\build_native_otc.bat
 ```
 
-For the patched JGRPP host, use the MSVC build described in
-[docs/linking.md](docs/linking.md).
+Output: `target\jgrpp-otc-build\openttd.exe` — the single client+server binary.
+
+## Run
+
+```bat
+# dedicated server
+target\jgrpp-otc-build\openttd.exe -D -c openttd.cfg
+# GUI client (connect from the menu, or directly:)
+target\jgrpp-otc-build\openttd.exe -n localhost:3979
+```
+
+See [`client/README.md`](client/README.md) for the packaged client launcher.
+
+## Runtime configuration (OTC server features)
+
+The fork binary starts the Rust server runtime on `OnStartGame` and drives it
+every frame. The advanced features are toggled with environment variables read
+at server start:
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `OTC_GAME_PORT` | `3979` | OTC game protocol port (clients connect here) |
+| `OTC_ADMIN_PORT` | `3977` | Admin v3 / RCON port |
+| `OTC_METRICS_PORT` | `9100` | Prometheus metrics HTTP (`/metrics`, `/json`, `/health`). Set to `0` to disable |
+| `OTC_CLUSTER` | `0` (off) | Set `1` to enable the multi-node cluster fabric |
+| `OTC_CLUSTER_PORT` | `7900` | Cluster gossip/bind port (used when `OTC_CLUSTER=1`) |
+| `OTC_SNAPSHOT_DIR` | _(unset)_ | Enable the snapshot store by pointing at a writable directory |
+
+Example — dedicated server with metrics + cluster + snapshot store:
+
+```bat
+set OTC_METRICS_PORT=9100
+set OTC_CLUSTER=1
+set OTC_CLUSTER_PORT=7900
+set OTC_SNAPSHOT_DIR=%CD%\snapshots
+target\jgrpp-otc-build\openttd.exe -D -c openttd.cfg
+```
+
+The web control panel (runtime UI) listens on its default port (9180) regardless
+of the variables above. `cargo run -p otc-link-smoke -- --protocol` exercises the
+same Rust runtime in-process for self-tests without a C++ build.
+
+## Dev / self-test
+
+```powershell
+# link check: otc-ffi C ABI links & runs (no C++ toolchain)
+cargo run -p otc-link-smoke
+# protocol self-test: in-process OtcEngine (auth -> map -> frame + admin/metrics/web)
+cargo run -p otc-link-smoke -- --protocol
+cargo run -p otc-link-smoke -- --protocol --strict   # encrypted-auth path
+cargo test --workspace
+```
 
 ## Repository layout
 
-- `crates/` Rust runtime, protocol, admin, storage, cluster, and tools
-- `cpp-bridge/` C++ host bridge used by the patched JGRPP executable
-- `docs/` technical reference and usage guides
-- `patches/` JGRPP patch series
-- `refs/` upstream OpenTTD and JGRPP reference sources
-- `scripts/` helper scripts for preparing patched sources and running checks
+- `crates/` — Rust runtime: protocol, admin, crypto, metrics, storage, cluster,
+  FFI, and the `otc-engine` staticlib entry point.
+- `cpp-bridge/` — C++ host bridge (`otc_bridge.cpp` / `otc_ffi.h`) + CMake FFI glue.
+- `patches/jgrpp-0.73.0/` — the OTC fork patches applied to JGRPP.
+- `refs/jgrpp/` — upstream JGRPP reference source.
+- `scripts/` — fork-source prep + MSVC build.
+- `web/` — runtime web control panel assets.
+- `docs/` — architecture, protocol, and usage reference.
 
-## When to read what
-
-- New user or operator: [docs/getting-started.md](docs/getting-started.md)
-- Need to build the patched client: [docs/linking.md](docs/linking.md)
-- Need to understand the design: [docs/architecture.md](docs/architecture.md)
-- Need to understand packets or auth: [docs/protocol-game.md](docs/protocol-game.md) and [docs/crypto.md](docs/crypto.md)
+See [`plan.md`](plan.md) for the full architecture, phased roadmap, and the
+definition of done.

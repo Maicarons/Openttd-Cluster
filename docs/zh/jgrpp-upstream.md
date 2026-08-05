@@ -131,7 +131,7 @@ cmake --build target/jgrpp-otc-client-build --target openttd --config RelWithDeb
 
 ```powershell
 cargo test --workspace
-cargo run -p otc-standalone -- --smoke-existing --strict-auth --game-port 13979 --admin-port 13977
+cargo run -p otc-link-smoke -- --protocol --strict
 ```
 
 在宣布支持新 JGRPP 基线前，还必须做手动验证：
