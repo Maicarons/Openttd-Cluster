@@ -1,0 +1,54 @@
+diff --git a/src/network/core/network_game_info.cpp b/src/network/core/network_game_info.cpp
+index b502f84..b796d56 100644
+--- a/src/network/core/network_game_info.cpp
++++ b/src/network/core/network_game_info.cpp
+@@ -201,7 +201,7 @@ void FillStaticNetworkServerGameInfo()
+ 	CopyGRFConfigList(_network_game_info.grfconfig, _grfconfig, false);
+ 
+ 	_network_game_info.server_name = _settings_client.network.server_name;
+-	_network_game_info.server_revision = GetNetworkRevisionString();
++	_network_game_info.server_revision = GetJgrppNativeNetworkRevisionString();
+ }
+ 
+ /**
+diff --git a/src/network/network.cpp b/src/network/network.cpp
+index 11ae244..1b61e8d 100644
+--- a/src/network/network.cpp
++++ b/src/network/network.cpp
+@@ -1058,11 +1058,16 @@ bool NetworkServerStart()
+ 	Debug(net, 5, "Starting listeners for clients");
+ 	if (!ServerNetworkGameSocketHandler::Listen(_settings_client.network.server_port)) return false;
+ 
++	/* Only listen for admins when the authentication is configured.
++	 * When the OTC (Rust) server engine is linked it owns the admin port (3977),
++	 * so skip the native admin listener to avoid a bind clash. */
++#ifndef WITH_OTC_SERVER
+ 	/* Only listen for admins when the authentication is configured. */
+ 	if (_settings_client.network.AdminAuthenticationConfigured()) {
+ 		Debug(net, 5, "Starting listeners for admins");
+ 		if (!ServerNetworkAdminSocketHandler::Listen(_settings_client.network.server_admin_port)) return false;
+ 	}
++#endif
+ 
+ 	/* Try to start UDP-server */
+ 	Debug(net, 5, "Starting listeners for incoming server queries");
+diff --git a/src/network/network_server.cpp b/src/network/network_server.cpp
+index 14316be..37be911 100644
+--- a/src/network/network_server.cpp
++++ b/src/network/network_server.cpp
+@@ -1035,8 +1035,13 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::ReceiveClientJoin(Packet &p)
+ 	std::string client_revision = p.Recv_string(NETWORK_REVISION_LENGTH);
+ 	uint32_t newgrf_version = p.Recv_uint32();
+ 
+-	/* Check if the client has revision control enabled */
+-	if (!IsNetworkCompatibleVersion(client_revision) || _openttd_newgrf_version != newgrf_version) {
++	/* Check if the client has revision control enabled.
++	 * Accept our native/OTC revision strings in addition to an exact match so that
++	 * stock JGRPP 0.73.0 clients (which send "jgrpp-0.73.0") can join this fork. */
++	bool revision_ok = IsNetworkCompatibleVersion(client_revision)
++			|| IsJgrppNativeNetworkRevision(client_revision)
++			|| IsOtcNetworkRevision(client_revision);
++	if (!revision_ok || _openttd_newgrf_version != newgrf_version) {
+ 		/* Different revisions!! */
+ 		return this->SendError(NetworkErrorCode::WrongRevision);
+ 	}

@@ -73,11 +73,14 @@ bool OtcServerStart(uint16_t game_port, uint16_t admin_port, const char *name) {
 // Default startup used by patch 0004 (OnStartGame / GameLoop). Reads OTC_*
 // environment variables and delegates to the extended init so the advanced
 // server features are lit up:
+//   - OTC game server listens on OTC_GAME_PORT, default 3989 (3979 is owned by
+//     the native JGRPP server so stock JGRPP clients can join there).
+//   - Admin API listens on OTC_ADMIN_PORT, default 3977 (native admin is skipped).
 //   - Metrics HTTP is enabled by default on 9100 (set OTC_METRICS_PORT=0 to disable).
 //   - Cluster is opt-in via OTC_CLUSTER=1 (OTC_CLUSTER_PORT defaults to 7900).
 //   - Snapshot store is opt-in via OTC_SNAPSHOT_DIR=<path>.
 bool OtcServerStartDefault(const char *name) {
-    uint16_t game_port = OtcReadPort("OTC_GAME_PORT", 3979);
+    uint16_t game_port = OtcReadPort("OTC_GAME_PORT", 3989);
     uint16_t admin_port = OtcReadPort("OTC_ADMIN_PORT", 3977);
     uint16_t metrics_port = OtcReadPort("OTC_METRICS_PORT", 9100);
     bool cluster = OtcReadBool("OTC_CLUSTER", false);
