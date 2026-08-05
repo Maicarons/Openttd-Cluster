@@ -224,6 +224,18 @@ impl ClusterNode {
                 }
             }
         });
+        // background self-heartbeat: keep local node fresh in directory so
+        // the seed does not prune itself (workers only heartbeat TO the seed,
+        // nobody updates the seed's own last_seen).
+        let keepalive = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                let mut local = keepalive.local.lock();
+                local.last_seen = Utc::now();
+                keepalive.dir.upsert_node(local.clone());
+            }
+        });
         loop {
             let (sock, peer) = listener.accept().await?;
             let this = self.clone();
