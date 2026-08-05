@@ -22,14 +22,51 @@ use otc_proto_game::{
 };
 use parking_lot::Mutex;
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use thiserror::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
 use tracing::{info, warn};
+
+// ---------------------------------------------------------------------------
+// Event types — drained by otc_server_poll() on the C++ main thread
+// ---------------------------------------------------------------------------
+
+/// An event that the C++ host can poll for via `otc_server_poll()`.
+#[derive(Debug, Clone)]
+pub struct GameEvent {
+    pub kind: GameEventKind,
+    pub client_id: u32,
+    pub name: Option<String>,
+    pub company: Option<u8>,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GameEventKind {
+    /// A client completed the handshake and is now Active.
+    ClientJoined,
+    /// A client disconnected.
+    ClientLeft,
+    /// A client was kicked by admin action.
+    ClientKicked,
+    /// A client was banned by admin action.
+    ClientBanned,
+    /// A broadcast chat message was sent to all clients.
+    ChatBroadcast,
+}
+
+/// Control message sent to a client's writer task.
+enum ControlMsg {
+    /// Raw bytes to write to the socket (e.g. a chat packet).
+    Send(Vec<u8>),
+    /// Close the connection (kick).
+    Disconnect,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClientStatus {
@@ -165,6 +202,12 @@ pub struct GameServer<S: SimBackend + ?Sized> {
     bus: Mutex<CommandBus>,
     metrics: Arc<Metrics>,
     clients: DashMap<u32, LiveClientInfo>,
+    /// Events for the C++ host to drain via otc_server_poll().
+    events: Mutex<VecDeque<GameEvent>>,
+    /// Per-client control channels for broadcast / kick / ban.
+    client_control: DashMap<u32, mpsc::UnboundedSender<ControlMsg>>,
+    /// Mutable ban list (runtime-addable via admin API).
+    ban_list: Mutex<HashSet<IpAddr>>,
 }
 
 impl<S: SimBackend + ?Sized> GameServer<S> {
@@ -173,6 +216,7 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
     }
 
     pub fn with_metrics(cfg: GameServerConfig, sim: Arc<S>, metrics: Arc<Metrics>) -> Self {
+        let ban_list = cfg.ban_list.clone();
         Self {
             cfg,
             sim,
@@ -182,6 +226,9 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
             bus: Mutex::new(CommandBus::new()),
             metrics,
             clients: DashMap::new(),
+            events: Mutex::new(VecDeque::new()),
+            client_control: DashMap::new(),
+            ban_list: Mutex::new(ban_list),
         }
     }
 
@@ -210,6 +257,82 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
 
     pub fn active_clients(&self) -> u32 {
         self.active.load(Ordering::Relaxed)
+    }
+
+    /// Drain pending events for the C++ host (called from otc_server_poll).
+    pub fn drain_events(&self) -> Vec<GameEvent> {
+        let mut q = self.events.lock();
+        q.drain(..).collect()
+    }
+
+    /// Broadcast a chat message to all connected clients.
+    /// Returns the number of clients the message was sent to.
+    pub fn broadcast_chat(&self, message: &str) -> usize {
+        // Build a ServerChat packet (type 0x05, action=CHAT, message)
+        let mut pkt = PacketBuilder::new(PacketGameType::ServerChat);
+        let _ = pkt.send_u8(4); // NETWORK_ACTION_CHAT = 4 (server chat)
+        let _ = pkt.send_u8(0); // company from (0 = server)
+        let _ = pkt.send_string(message);
+        let built = match pkt.finish() {
+            Ok(b) => b,
+            Err(_) => return 0,
+        };
+        let mut count = 0;
+        for entry in self.client_control.iter() {
+            if entry.value().send(ControlMsg::Send(built.to_vec())).is_ok() {
+                count += 1;
+            }
+        }
+        self.events.lock().push_back(GameEvent {
+            kind: GameEventKind::ChatBroadcast,
+            client_id: 0,
+            name: None,
+            company: None,
+            message: Some(message.to_string()),
+        });
+        count
+    }
+
+    /// Kick a client by ID. Returns true if the client was found and kicked.
+    pub fn kick_client(&self, client_id: u32) -> bool {
+        if let Some(entry) = self.client_control.get(&client_id) {
+            let _ = entry.send(ControlMsg::Disconnect);
+            drop(entry);
+            self.events.lock().push_back(GameEvent {
+                kind: GameEventKind::ClientKicked,
+                client_id,
+                name: self.clients.get(&client_id).map(|c| c.name.clone()),
+                company: self.clients.get(&client_id).and_then(|c| c.company),
+                message: None,
+            });
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Ban a client by ID (adds their IP to the ban list and kicks them).
+    /// Returns true if the client was found and banned.
+    pub fn ban_client(&self, client_id: u32) -> bool {
+        let Some(client) = self.clients.get(&client_id) else {
+            return false;
+        };
+        let ip = client.peer.parse::<SocketAddr>().ok().map(|s| s.ip());
+        drop(client);
+        if let Some(ip) = ip {
+            self.ban_list.lock().insert(ip);
+        }
+        if let Some(entry) = self.client_control.get(&client_id) {
+            let _ = entry.send(ControlMsg::Disconnect);
+        }
+        self.events.lock().push_back(GameEvent {
+            kind: GameEventKind::ClientBanned,
+            client_id,
+            name: self.clients.get(&client_id).map(|c| c.name.clone()),
+            company: self.clients.get(&client_id).and_then(|c| c.company),
+            message: None,
+        });
+        true
     }
 
     pub fn live_clients(&self) -> Vec<LiveClientInfo> {
@@ -250,7 +373,7 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
         mut sock: TcpStream,
         peer: SocketAddr,
     ) -> Result<()> {
-        if self.cfg.ban_list.contains(&peer.ip()) {
+        if self.ban_list.lock().contains(&peer.ip()) {
             let _ = sock.write_all(&build_server_banned()?).await;
             self.metrics.auth_failures.fetch_add(1, Ordering::Relaxed);
             return Ok(());
@@ -283,42 +406,79 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
         };
         self.upsert_client(&session);
         info!(client = id, %peer, "accepted");
+
+        // Control channel for broadcast / kick / ban.
+        let (control_tx, mut control_rx) = mpsc::unbounded_channel();
+        self.client_control.insert(id, control_tx);
+
         let mut buf = vec![0u8; 16 * 1024];
         let result = async {
             loop {
-                let n = sock.read(&mut buf).await?;
-                if n == 0 {
-                    break;
-                }
-                self.metrics.bytes_rx.fetch_add(n as u64, Ordering::Relaxed);
-                session.stream.push(&buf[..n]);
-                while let Some(raw) = session.stream.next_raw()? {
-                    let mut pkt = if session.encrypted {
-                        let cipher = session
-                            .recv_cipher
-                            .as_mut()
-                            .ok_or_else(|| anyhow!("missing recv cipher"))?;
-                        let plain =
-                            open_packet(cipher, &raw).map_err(|e| anyhow!("decrypt: {e}"))?;
-                        PacketView::from_type_and_payload(Bytes::from(plain))?
-                    } else {
-                        let (pkt, _) = PacketView::try_parse(&raw)?
-                            .ok_or_else(|| anyhow!("incomplete frame"))?;
-                        pkt
-                    };
-                    self.metrics.packets_rx.fetch_add(1, Ordering::Relaxed);
-                    self.dispatch(&mut session, &mut sock, &mut pkt).await?;
+                tokio::select! {
+                    n = sock.read(&mut buf) => {
+                        let n = n?;
+                        if n == 0 {
+                            break;
+                        }
+                        self.metrics.bytes_rx.fetch_add(n as u64, Ordering::Relaxed);
+                        session.stream.push(&buf[..n]);
+                        while let Some(raw) = session.stream.next_raw()? {
+                            let mut pkt = if session.encrypted {
+                                let cipher = session
+                                    .recv_cipher
+                                    .as_mut()
+                                    .ok_or_else(|| anyhow!("missing recv cipher"))?;
+                                let plain =
+                                    open_packet(cipher, &raw).map_err(|e| anyhow!("decrypt: {e}"))?;
+                                PacketView::from_type_and_payload(Bytes::from(plain))?
+                            } else {
+                                let (pkt, _) = PacketView::try_parse(&raw)?
+                                    .ok_or_else(|| anyhow!("incomplete frame"))?;
+                                pkt
+                            };
+                            self.metrics.packets_rx.fetch_add(1, Ordering::Relaxed);
+                            // Track transition to Active → push ClientJoined event
+                            let was_active = session.status == ClientStatus::Active;
+                            self.dispatch(&mut session, &mut sock, &mut pkt).await?;
+                            if !was_active && session.status == ClientStatus::Active {
+                                self.events.lock().push_back(GameEvent {
+                                    kind: GameEventKind::ClientJoined,
+                                    client_id: id,
+                                    name: Some(session.name.clone()),
+                                    company: session.company,
+                                    message: None,
+                                });
+                            }
+                        }
+                    }
+                    msg = control_rx.recv() => {
+                        match msg {
+                            Some(ControlMsg::Send(data)) => {
+                                let _ = sock.write_all(&data).await;
+                            }
+                            Some(ControlMsg::Disconnect) | None => break,
+                        }
+                    }
                 }
             }
             Ok::<(), anyhow::Error>(())
         }
         .await;
+        self.client_control.remove(&id);
         self.active.fetch_sub(1, Ordering::Relaxed);
         self.clients.remove(&id);
         self.metrics.connections_active.store(
             self.active.load(Ordering::Relaxed) as u64,
             Ordering::Relaxed,
         );
+        // Push ClientLeft event for the C++ host
+        self.events.lock().push_back(GameEvent {
+            kind: GameEventKind::ClientLeft,
+            client_id: id,
+            name: None,
+            company: None,
+            message: None,
+        });
         result
     }
 

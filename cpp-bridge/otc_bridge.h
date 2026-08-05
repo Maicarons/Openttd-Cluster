@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include <stdint.h>
 
 bool OtcServerStart(uint16_t game_port, uint16_t admin_port, const char *name);
@@ -9,3 +9,8 @@ bool OtcServerStartEx(uint16_t game_port, uint16_t admin_port, const char *name,
 void OtcServerOnFrame();
 uint32_t OtcServerActiveClients();
 void OtcServerStop();
+
+/* Admin actions (exposed for JGRPP patch or test harness) */
+uint32_t OtcServerBroadcast(const char *message);
+int  OtcServerKick(uint32_t client_id);
+int  OtcServerBan(uint32_t client_id);

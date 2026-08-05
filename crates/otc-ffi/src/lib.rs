@@ -4,6 +4,7 @@ use otc_constants::OTC_NETWORK_REVISION;
 #[cfg(feature = "native-jgrpp")]
 use otc_engine::SimulationBackend;
 use otc_engine::{EngineConfig, OtcEngine};
+use otc_game_server::{GameEvent, GameEventKind};
 use parking_lot::Mutex;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
@@ -12,6 +13,49 @@ use std::sync::OnceLock;
 static ENGINE: Mutex<Option<OtcEngine>> = Mutex::new(None);
 static VERSION: OnceLock<CString> = OnceLock::new();
 static LAST_PROM: Mutex<Option<CString>> = Mutex::new(None);
+static CLUSTER_SEED: Mutex<Option<String>> = Mutex::new(None);
+
+/// Set the cluster seed address (e.g. "127.0.0.1:7900") before calling
+/// `otc_server_init_ex` with cluster enabled. Pass null to clear.
+#[no_mangle]
+pub extern "C" fn otc_server_set_cluster_seed(seed: *const c_char) {
+    if seed.is_null() {
+        *CLUSTER_SEED.lock() = None;
+    } else {
+        let s = unsafe { CStr::from_ptr(seed) }
+            .to_string_lossy()
+            .into_owned();
+        *CLUSTER_SEED.lock() = if s.is_empty() { None } else { Some(s) };
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Event callback registration — called by C++ to receive join/leave events
+// ---------------------------------------------------------------------------
+
+/// Callback type for client join: (client_id, name, company).
+type OnClientJoinFn = extern "C" fn(u32, *const c_char, u8);
+/// Callback type for client leave: (client_id).
+type OnClientLeaveFn = extern "C" fn(u32);
+
+#[derive(Clone)]
+struct PollCallbacks {
+    on_client_join: Option<OnClientJoinFn>,
+    on_client_leave: Option<OnClientLeaveFn>,
+}
+
+static CALLBACKS: Mutex<Option<PollCallbacks>> = Mutex::new(None);
+
+#[no_mangle]
+pub extern "C" fn otc_server_set_callbacks(
+    on_client_join: Option<OnClientJoinFn>,
+    on_client_leave: Option<OnClientLeaveFn>,
+) {
+    *CALLBACKS.lock() = Some(PollCallbacks {
+        on_client_join,
+        on_client_leave,
+    });
+}
 
 fn version_cstr() -> &'static CStr {
     VERSION
@@ -100,6 +144,7 @@ pub extern "C" fn otc_server_init_ex(
     cfg.enable_cluster = enable_cluster != 0;
     cfg.cluster_port = cluster_port;
     cfg.auto_frame_hz = None;
+    cfg.cluster_seed = CLUSTER_SEED.lock().clone();
     #[cfg(feature = "native-jgrpp")]
     {
         cfg.simulation_backend = SimulationBackend::NativeJgrpp;
@@ -131,7 +176,81 @@ pub extern "C" fn otc_server_on_frame() -> u32 {
 
 #[no_mangle]
 pub extern "C" fn otc_server_poll() {
-    // reserved for draining C++->Rust callbacks
+    let cbs = CALLBACKS.lock().clone();
+    let Some(cbs) = cbs else {
+        // No callbacks registered — just drain and discard events.
+        if let Some(eng) = ENGINE.lock().as_ref() {
+            let _ = eng.drain_events();
+        }
+        return;
+    };
+
+    let events: Vec<GameEvent> = ENGINE
+        .lock()
+        .as_ref()
+        .map(|e| e.drain_events())
+        .unwrap_or_default();
+
+    for ev in &events {
+        match ev.kind {
+            GameEventKind::ClientJoined | GameEventKind::ClientKicked => {
+                if let Some(cb) = cbs.on_client_join {
+                    let name = CString::new(ev.name.as_deref().unwrap_or("")).unwrap_or_default();
+                    cb(ev.client_id, name.as_ptr(), ev.company.unwrap_or(255));
+                }
+            }
+            GameEventKind::ClientLeft | GameEventKind::ClientBanned => {
+                if let Some(cb) = cbs.on_client_leave {
+                    cb(ev.client_id);
+                }
+            }
+            GameEventKind::ChatBroadcast => {
+                // Logged via metrics; no C++ callback needed.
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Admin action FFI — broadcast / kick / ban
+// ---------------------------------------------------------------------------
+
+/// Broadcast a chat message to all connected game clients.
+/// Returns the number of clients the message was delivered to.
+#[no_mangle]
+pub extern "C" fn otc_server_broadcast(message: *const c_char) -> u32 {
+    let msg = if message.is_null() {
+        return 0;
+    } else {
+        unsafe { CStr::from_ptr(message) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    ENGINE
+        .lock()
+        .as_ref()
+        .map(|e| e.broadcast_chat(&msg) as u32)
+        .unwrap_or(0)
+}
+
+/// Kick a client by ID. Returns 1 if found, 0 if not.
+#[no_mangle]
+pub extern "C" fn otc_server_kick(client_id: u32) -> i32 {
+    ENGINE
+        .lock()
+        .as_ref()
+        .map(|e| if e.kick_client(client_id) { 1 } else { 0 })
+        .unwrap_or(-1)
+}
+
+/// Ban a client by ID. Returns 1 if found, 0 if not.
+#[no_mangle]
+pub extern "C" fn otc_server_ban(client_id: u32) -> i32 {
+    ENGINE
+        .lock()
+        .as_ref()
+        .map(|e| if e.ban_client(client_id) { 1 } else { 0 })
+        .unwrap_or(-1)
 }
 
 #[no_mangle]

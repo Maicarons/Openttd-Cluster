@@ -547,6 +547,26 @@ impl OtcEngine {
         self.game.frame()
     }
 
+    /// Drain pending events for the C++ host.
+    pub fn drain_events(&self) -> Vec<otc_game_server::GameEvent> {
+        self.game.drain_events()
+    }
+
+    /// Broadcast a chat message to all connected game clients.
+    pub fn broadcast_chat(&self, message: &str) -> usize {
+        self.game.broadcast_chat(message)
+    }
+
+    /// Kick a client by ID.
+    pub fn kick_client(&self, client_id: u32) -> bool {
+        self.game.kick_client(client_id)
+    }
+
+    /// Ban a client by ID.
+    pub fn ban_client(&self, client_id: u32) -> bool {
+        self.game.ban_client(client_id)
+    }
+
     pub fn metrics(&self) -> Arc<Metrics> {
         self.metrics.clone()
     }
@@ -697,9 +717,7 @@ impl WebRuntime {
             ("GET", "/api/admin/events") => self.with_admin(&request, |this| this.admin_events()),
             ("POST", "/api/admin/rcon") => self.with_admin(&request, |this| this.admin_rcon(&request.body)),
             ("POST", "/api/admin/save") => self.with_admin(&request, |this| this.admin_save()),
-            ("POST", "/api/admin/broadcast") => self.with_admin(&request, |_| {
-                unsupported("broadcast requires a game-server broadcast control channel")
-            }),
+            ("POST", "/api/admin/broadcast") => self.with_admin(&request, |this| this.admin_broadcast(&request.body)),
             ("POST", "/api/admin/restart") => self.with_admin(&request, |_| {
                 unsupported("restart requires an external process supervisor")
             }),
@@ -707,17 +725,13 @@ impl WebRuntime {
                 && request.path.starts_with("/api/admin/players/")
                 && request.path.ends_with("/kick") =>
             {
-                self.with_admin(&request, |_| {
-                    unsupported("kick requires a live game-session disconnect control channel")
-                })
+                self.with_admin(&request, |this| this.admin_player_action(&request.path, "kick"))
             }
             _ if request.method == "POST"
                 && request.path.starts_with("/api/admin/players/")
                 && request.path.ends_with("/ban") =>
             {
-                self.with_admin(&request, |_| {
-                    unsupported("ban requires a mutable runtime ban-list control channel")
-                })
+                self.with_admin(&request, |this| this.admin_player_action(&request.path, "ban"))
             }
             _ => http_json_error(
                 "404 Not Found",
@@ -835,10 +849,10 @@ impl WebRuntime {
             "admin_actions": {
                 "rcon": true,
                 "save": self.store.is_some(),
-                "broadcast": false,
+                "broadcast": true,
                 "restart": false,
-                "kick": false,
-                "ban": false
+                "kick": true,
+                "ban": true
             }
         });
         http_json("200 OK", &json_ok(public))
@@ -861,6 +875,36 @@ impl WebRuntime {
         }
         let result = self.handle_rcon(&command);
         http_json("200 OK", &json_ok(json!({ "command": command, "result": result })))
+    }
+
+    fn admin_broadcast(&self, body: &str) -> String {
+        let message = json_field(body, "message").unwrap_or_default();
+        if message.trim().is_empty() {
+            return http_json_error("400 Bad Request", "bad_request", "message is required");
+        }
+        let sent = self.game.broadcast_chat(&message);
+        http_json("200 OK", &json_ok(json!({ "sent_to": sent, "message": message })))
+    }
+
+    fn admin_player_action(&self, path: &str, action: &str) -> String {
+        // Extract client ID from path: /api/admin/players/{id}/kick|ban
+        let segments: Vec<&str> = path.split('/').collect();
+        if segments.len() < 6 {
+            return http_json_error("400 Bad Request", "bad_request", "invalid path");
+        }
+        let Ok(client_id) = segments[4].parse::<u32>() else {
+            return http_json_error("400 Bad Request", "bad_request", "invalid client id");
+        };
+        let found = match action {
+            "kick" => self.game.kick_client(client_id),
+            "ban" => self.game.ban_client(client_id),
+            _ => return http_json_error("400 Bad Request", "bad_request", "unknown action"),
+        };
+        if found {
+            http_json("200 OK", &json_ok(json!({ "action": action, "client_id": client_id })))
+        } else {
+            http_json_error("404 Not Found", "not_found", format!("client {client_id} not found"))
+        }
     }
 
     fn handle_rcon(&self, command: &str) -> String {

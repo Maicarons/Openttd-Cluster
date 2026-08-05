@@ -23,6 +23,24 @@ int  otc_server_init_ex(uint16_t game_port, uint16_t admin_port, const char *ser
                         uint16_t cluster_port, const char *snapshot_dir);
 uint32_t otc_server_on_frame(void);
 void otc_server_poll(void);
+
+/* Event callback registration — call before starting the server.
+ * on_client_join(client_id, name, company) is called when a client completes
+ * the OTC handshake and becomes Active.
+ * on_client_leave(client_id) is called when a client disconnects. */
+typedef void (*otc_on_client_join_fn)(uint32_t client_id, const char *name, uint8_t company);
+typedef void (*otc_on_client_leave_fn)(uint32_t client_id);
+void otc_server_set_callbacks(otc_on_client_join_fn on_join, otc_on_client_leave_fn on_leave);
+
+/* Cluster seed — set before otc_server_init_ex with cluster enabled.
+ * Format: "host:port" (e.g. "127.0.0.1:7900"). Pass null to clear. */
+void otc_server_set_cluster_seed(const char *seed);
+
+/* Admin action FFI — broadcast / kick / ban */
+uint32_t otc_server_broadcast(const char *message);  /* returns count of recipients */
+int  otc_server_kick(uint32_t client_id);            /* 1=found, 0=not found, -1=no engine */
+int  otc_server_ban(uint32_t client_id);              /* 1=found, 0=not found, -1=no engine */
+
 uint32_t otc_server_active_clients(void);
 uint32_t otc_server_frame(void);
 const char *otc_server_metrics_prometheus(void);

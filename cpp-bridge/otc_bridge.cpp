@@ -1,10 +1,25 @@
-﻿// Thin C++ bridge stubs for OpenTTD main loop integration.
+// Thin C++ bridge stubs for OpenTTD main loop integration.
 #include "otc_bridge.h"
 #include "otc_ffi.h"
 
 #include <cstdlib>
 #include <cstring>
+#include <cstdio>
 #include <string>
+
+// ---------------------------------------------------------------------------
+// Default event callback stubs — can be overridden by JGRPP patch code.
+// These are called from otc_server_poll() on the JGRPP main thread.
+// ---------------------------------------------------------------------------
+
+static void OtcDefaultOnClientJoin(uint32_t client_id, const char *name, uint8_t company) {
+    std::printf("[otc] client joined: id=%u name=%s company=%u\n", client_id,
+                name ? name : "", company);
+}
+
+static void OtcDefaultOnClientLeave(uint32_t client_id) {
+    std::printf("[otc] client left: id=%u\n", client_id);
+}
 
 static std::string OtcGetEnv(const char *name) {
 #ifdef _WIN32
@@ -68,6 +83,11 @@ bool OtcServerStartDefault(const char *name) {
     bool cluster = OtcReadBool("OTC_CLUSTER", false);
     uint16_t cluster_port = OtcReadPort("OTC_CLUSTER_PORT", 7900);
     std::string snapshot_dir = OtcGetEnv("OTC_SNAPSHOT_DIR");
+    std::string cluster_seed = OtcGetEnv("OTC_CLUSTER_SEED");
+
+    if (!cluster_seed.empty()) {
+        otc_server_set_cluster_seed(cluster_seed.c_str());
+    }
 
     return OtcServerStartEx(game_port, admin_port, name, metrics_port, cluster,
                             cluster_port,
@@ -78,6 +98,8 @@ bool OtcServerStartEx(uint16_t game_port, uint16_t admin_port, const char *name,
                       uint16_t metrics_port, bool cluster, uint16_t cluster_port,
                       const char *snapshot_dir) {
     otc_init_logging("info");
+    // Register event callbacks before starting the engine.
+    otc_server_set_callbacks(OtcDefaultOnClientJoin, OtcDefaultOnClientLeave);
     return otc_server_init_ex(game_port, admin_port, name, 0, metrics_port,
                               cluster ? 1 : 0, cluster_port, snapshot_dir) == 0;
 }
@@ -93,4 +115,16 @@ uint32_t OtcServerActiveClients() {
 
 void OtcServerStop() {
     otc_server_shutdown();
+}
+
+uint32_t OtcServerBroadcast(const char *message) {
+    return otc_server_broadcast(message);
+}
+
+int OtcServerKick(uint32_t client_id) {
+    return otc_server_kick(client_id);
+}
+
+int OtcServerBan(uint32_t client_id) {
+    return otc_server_ban(client_id);
 }

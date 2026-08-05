@@ -11,6 +11,7 @@ native-jgrpp = ["otc-engine/native-jgrpp"]
 [dependencies]
 otc-engine.workspace = true
 otc-constants.workspace = true
+otc-game-server.workspace = true
 parking_lot.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

@@ -69,6 +69,7 @@ at server start:
 | `OTC_METRICS_PORT` | `9100` | Prometheus metrics HTTP (`/metrics`, `/json`, `/health`). Set to `0` to disable |
 | `OTC_CLUSTER` | `0` (off) | Set `1` to enable the multi-node cluster fabric |
 | `OTC_CLUSTER_PORT` | `7900` | Cluster gossip/bind port (used when `OTC_CLUSTER=1`) |
+| `OTC_CLUSTER_SEED` | _(unset)_ | Seed node address (`host:port`) to join on startup (e.g. `127.0.0.1:7900`) |
 | `OTC_SNAPSHOT_DIR` | _(unset)_ | Enable the snapshot store by pointing at a writable directory |
 
 Example — dedicated server with metrics + cluster + snapshot store:
@@ -79,6 +80,19 @@ set OTC_CLUSTER=1
 set OTC_CLUSTER_PORT=7900
 set OTC_SNAPSHOT_DIR=%CD%\snapshots
 target\jgrpp-otc-build\openttd.exe -D -c openttd.cfg
+```
+
+Multi-node — second node joining the first:
+
+```bat
+:: Node 2: different ports + seed pointing to node 1's cluster port
+set OTC_GAME_PORT=3980
+set OTC_ADMIN_PORT=3978
+set OTC_METRICS_PORT=9101
+set OTC_CLUSTER=1
+set OTC_CLUSTER_PORT=7901
+set OTC_CLUSTER_SEED=127.0.0.1:7900
+target\jgrpp-otc-build\openttd.exe -D -c openttd2.cfg
 ```
 
 The web control panel (runtime UI) listens on its default port (9180) regardless

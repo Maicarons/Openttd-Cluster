@@ -558,6 +558,7 @@ version = "0.3.0"
 dependencies = [
  "otc-constants",
  "otc-engine",
+ "otc-game-server",
  "parking_lot",
  "tracing",
  "tracing-subscriber",
