@@ -1,0 +1,133 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust-checks:
+    name: Rust fmt + clippy + test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      # Advisory only: the pre-existing codebase carries lint debt
+      # (e.g. `field_reassign_with_default` in otc-game-info / otc-admin-server).
+      # Run without `-D warnings` so the job stays green while the debt is paid
+      # down; tighten to `-D warnings` once the workspace is clean.
+      - name: Clippy (advisory)
+        run: cargo clippy --workspace --all-targets
+
+      - name: Test (workspace)
+        run: cargo test --workspace --verbose
+
+      - name: Test (protocol vectors)
+        run: cargo test -p otc-proto-game --verbose
+
+      - name: Test (cluster integration)
+        run: cargo test -p otc-cluster --verbose
+
+      - name: Test (engine integration)
+        run: cargo test -p otc-engine --verbose
+
+  ffi-build-smoke:
+    name: FFI build + smoke (Windows)
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Setup vcpkg
+        id: vcpkg
+        uses: OpenTTD/actions/setup-vcpkg@v6
+
+      - name: Install MSVC problem matcher
+        uses: ammaraskar/msvc-problem-matcher@master
+
+      - name: Clone JGRPP baseline
+        shell: bash
+        run: |
+          git clone --depth 1 https://github.com/JGRennison/OpenTTD-patches.git refs/jgrpp
+          # Fetch the tag we need
+          git -C refs/jgrpp fetch --tags origin
+          git -C refs/jgrpp checkout jgrpp-0.73.0
+
+      - name: Prepare patched fork source
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare_otc_fork.ps1
+
+      - name: Configure MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build host tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p target/jgrpp-host-tools
+          cd target/jgrpp-host-tools
+          cmake "$GITHUB_WORKSPACE/target/jgrpp-otc-msvc-20260722193538" \
+            -GNinja \
+            -DOPTION_TOOLS_ONLY=ON \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build . --target tools
+
+      - name: Build OTC binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="$(cygpath -w "${VCToolsInstallDir}/bin/HostX64/x64/link.exe")"
+          mkdir -p target/jgrpp-otc-build
+          cd target/jgrpp-otc-build
+          cmake "$GITHUB_WORKSPACE/target/jgrpp-otc-msvc-20260722193538" \
+            -GNinja \
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static \
+            -DCMAKE_TOOLCHAIN_FILE="${{ steps.vcpkg.outputs.vcpkg-cmake }}" \
+            -DHOST_BINARY_DIR="$GITHUB_WORKSPACE/target/jgrpp-host-tools" \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DOPTION_USE_NSIS=OFF \
+            -DOTC_SERVER=ON \
+            -DOTC_ROOT="$GITHUB_WORKSPACE"
+          cmake --build . --target openttd
+
+      - name: Smoke test - binary exists
+        shell: bash
+        run: |
+          ls -la target/jgrpp-otc-build/openttd.exe
+          target/jgrpp-otc-build/openttd.exe --help || true
+
+      - name: Smoke test - dedicated server starts
+        shell: bash
+        run: |
+          # Start dedicated server, wait 5s, verify it's listening, then kill
+          OTC_METRICS_PORT=0 OTC_CLUSTER=0 timeout 10s target/jgrpp-otc-build/openttd.exe -D -c openttd.cfg &
+          SERVER_PID=$!
+          sleep 5
+          # Check if process is still running
+          if kill -0 $SERVER_PID 2>/dev/null; then
+            echo "Server started successfully"
+            kill $SERVER_PID 2>/dev/null || true
+          else
+            echo "Server failed to start"
+            exit 1
+          fi

@@ -60,6 +60,12 @@ pub struct WorldInfo {
     pub max_players: u32,
     #[serde(default)]
     pub snapshot_id: Option<Uuid>,
+    /// Latest snapshot checksum reported via SnapshotMeta (for HA restore hints).
+    #[serde(default)]
+    pub snapshot_checksum: Option<String>,
+    /// Path hint for the snapshot file, reported via SnapshotMeta.
+    #[serde(default)]
+    pub snapshot_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -296,8 +302,9 @@ impl ClusterNode {
                 path_hint,
             } => {
                 if let Some(mut w) = self.dir.worlds.get_mut(&world_id) {
-                    // stash checksum via snapshot_id absence; keep path in name suffix for MVP
-                    let _ = (&checksum, &path_hint, &mut w);
+                    w.snapshot_checksum = Some(checksum);
+                    w.snapshot_path = Some(path_hint);
+                    info!(world_id = %world_id, "snapshot metadata updated");
                 }
                 None
             }
@@ -306,9 +313,18 @@ impl ClusterNode {
                 preferred_node,
             } => {
                 if let Some(node) = self.dir.nodes.get(&preferred_node).map(|n| n.clone()) {
-                    let _ = self.dir.reassign_world(world_id, &node);
+                    if let Some(updated) = self.dir.reassign_world(world_id, &node) {
+                        info!(
+                            world_id = %world_id,
+                            to_node = %node.id,
+                            endpoint = %updated.endpoint,
+                            "failover hint processed: world reassigned"
+                        );
+                    }
                 }
-                None
+                // Echo back the updated directory so the requesting node syncs.
+                let (nodes, worlds) = self.dir.snapshot();
+                Some(ClusterMsg::Directory { nodes, worlds })
             }
             ClusterMsg::Ping { id } => Some(ClusterMsg::Pong { id }),
             _ => None,
@@ -457,10 +473,147 @@ mod tests {
         let dir = worker.heartbeat_to(addr).await.unwrap();
         match dir {
             ClusterMsg::Directory { nodes, .. } => {
-                assert!(nodes.len() >= 1);
+                assert!(!nodes.is_empty());
             }
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn failover_hint_reassigns_world_and_updates_directory() {
+        // Seed node
+        let seed_info = NodeInfo {
+            id: Uuid::new_v4(),
+            name: "seed".into(),
+            advertise: "127.0.0.1".into(),
+            game_port: 3979,
+            admin_port: 3977,
+            capacity: 4,
+            running_worlds: 0,
+            last_seen: Utc::now(),
+            healthy: true,
+            ..Default::default()
+        };
+        let seed = ClusterNode::new(seed_info, "127.0.0.1:0".parse().unwrap());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seed_c = seed.clone();
+        tokio::spawn(async move {
+            loop {
+                let (sock, peer) = listener.accept().await.unwrap();
+                let s = seed_c.clone();
+                tokio::spawn(async move {
+                    let _ = s.handle_conn(sock, peer).await;
+                });
+            }
+        });
+
+        // Worker A advertises a world
+        let worker_a_id = Uuid::new_v4();
+        let world_id = Uuid::new_v4();
+        let world = WorldInfo {
+            id: world_id,
+            name: "test-world".into(),
+            node_id: worker_a_id,
+            endpoint: "127.0.0.1:3989".into(),
+            engine: "otc".into(),
+            players: 2,
+            max_players: 16,
+            snapshot_id: None,
+            snapshot_checksum: None,
+            snapshot_path: None,
+        };
+        // Directly upsert into seed's directory (simulating AdvertiseWorld)
+        seed.directory().upsert_world(world);
+
+        // Send SnapshotMeta to update checksum/path
+        let mut sock = TcpStream::connect(addr).await.unwrap();
+        write_msg(
+            &mut sock,
+            &ClusterMsg::SnapshotMeta {
+                world_id,
+                checksum: "abc123".into(),
+                path_hint: "/snapshots/world-1.sav".into(),
+            },
+        )
+        .await
+        .unwrap();
+        // SnapshotMeta has no reply; send a Heartbeat to get a Directory echo
+        let node = NodeInfo {
+            id: worker_a_id,
+            name: "worker-a".into(),
+            advertise: "127.0.0.1".into(),
+            game_port: 3989,
+            admin_port: 3977,
+            capacity: 4,
+            running_worlds: 1,
+            last_seen: Utc::now(),
+            healthy: true,
+            ..Default::default()
+        };
+        write_msg(&mut sock, &ClusterMsg::Heartbeat { node: node.clone() })
+            .await
+            .unwrap();
+        let _ = read_msg(&mut sock).await.unwrap();
+
+        // Verify snapshot metadata was stored
+        {
+            let dir = seed.directory();
+            let w = dir.worlds.get(&world_id).unwrap();
+            assert_eq!(w.snapshot_checksum.as_deref(), Some("abc123"));
+            assert_eq!(w.snapshot_path.as_deref(), Some("/snapshots/world-1.sav"));
+        }
+
+        // Worker B is the failover target
+        let worker_b_id = Uuid::new_v4();
+        {
+            let mut local = seed.local.lock();
+            local.id = worker_b_id; // simulate B's identity for directory entry
+        }
+        seed.directory().upsert_node(NodeInfo {
+            id: worker_b_id,
+            name: "worker-b".into(),
+            advertise: "127.0.0.2".into(),
+            game_port: 3990,
+            admin_port: 3978,
+            capacity: 4,
+            running_worlds: 0,
+            last_seen: Utc::now(),
+            healthy: true,
+            ..Default::default()
+        });
+
+        // Send FailoverHint: move world to worker_b
+        let mut sock2 = TcpStream::connect(addr).await.unwrap();
+        write_msg(
+            &mut sock2,
+            &ClusterMsg::FailoverHint {
+                world_id,
+                preferred_node: worker_b_id,
+            },
+        )
+        .await
+        .unwrap();
+        // FailoverHint echoes back the updated Directory
+        let reply = read_msg(&mut sock2).await.unwrap();
+        match reply {
+            ClusterMsg::Directory { nodes, worlds } => {
+                let w = worlds.iter().find(|w| w.id == world_id).unwrap();
+                assert_eq!(
+                    w.node_id, worker_b_id,
+                    "world should be reassigned to worker_b"
+                );
+                assert_eq!(w.endpoint, "127.0.0.2:3990");
+                let _ = nodes;
+            }
+            other => panic!("expected Directory, got {other:?}"),
+        }
+
+        // Verify directory state
+        let dir = seed.directory();
+        let w = dir.worlds.get(&world_id).unwrap();
+        assert_eq!(w.node_id, worker_b_id);
+        assert_eq!(w.snapshot_checksum.as_deref(), Some("abc123"));
     }
 
     #[test]

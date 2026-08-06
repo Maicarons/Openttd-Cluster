@@ -16,6 +16,7 @@ pub struct Metrics {
     pub commands: AtomicU64,
     pub auth_failures: AtomicU64,
     pub maps_sent: AtomicU64,
+    pub broadcasts: AtomicU64,
     pub frames: AtomicU64,
     pub snapshots: AtomicU64,
     pub cluster_heartbeats: AtomicU64,
@@ -33,6 +34,7 @@ pub struct MetricsSnapshot {
     pub commands: u64,
     pub auth_failures: u64,
     pub maps_sent: u64,
+    pub broadcasts: u64,
     pub frames: u64,
     pub snapshots: u64,
     pub cluster_heartbeats: u64,
@@ -55,6 +57,7 @@ impl Metrics {
             commands: self.commands.load(Ordering::Relaxed),
             auth_failures: self.auth_failures.load(Ordering::Relaxed),
             maps_sent: self.maps_sent.load(Ordering::Relaxed),
+            broadcasts: self.broadcasts.load(Ordering::Relaxed),
             frames: self.frames.load(Ordering::Relaxed),
             snapshots: self.snapshots.load(Ordering::Relaxed),
             cluster_heartbeats: self.cluster_heartbeats.load(Ordering::Relaxed),
@@ -95,6 +98,8 @@ impl Metrics {
              otc_frames {}\n\
              # TYPE otc_maps_sent counter\n\
              otc_maps_sent {}\n\
+             # TYPE otc_broadcasts counter\n\
+             otc_broadcasts {}\n\
              # TYPE otc_snapshots counter\n\
              otc_snapshots {}\n\
              # TYPE otc_cluster_heartbeats counter\n\
@@ -109,6 +114,7 @@ impl Metrics {
             s.auth_failures,
             s.frames,
             s.maps_sent,
+            s.broadcasts,
             s.snapshots,
             s.cluster_heartbeats,
         )

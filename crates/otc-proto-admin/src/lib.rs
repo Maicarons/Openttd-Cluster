@@ -115,7 +115,7 @@ impl AdminPacketBuilder {
     }
     pub fn finish(mut self) -> Result<Bytes, AdminCodecError> {
         let size = self.buf.len();
-        if size > TCP_MTU || size < PACKET_HEADER_BYTES {
+        if !((PACKET_HEADER_BYTES..=TCP_MTU).contains(&size)) {
             return Err(AdminCodecError::InvalidSize(size));
         }
         self.buf[0] = (size & 0xff) as u8;
@@ -137,7 +137,7 @@ impl AdminPacketView {
             return Ok(None);
         }
         let size = u16::from_le_bytes([src[0], src[1]]) as usize;
-        if size < PACKET_HEADER_BYTES || size > TCP_MTU {
+        if !((PACKET_HEADER_BYTES..=TCP_MTU).contains(&size)) {
             return Err(AdminCodecError::InvalidSize(size));
         }
         if src.len() < size {

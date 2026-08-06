@@ -442,6 +442,8 @@ impl OtcEngine {
                 players: 0,
                 max_players: cfg.max_clients,
                 snapshot_id: None,
+                snapshot_checksum: None,
+                snapshot_path: None,
             });
             {
                 let node_c = node.clone();
@@ -699,9 +701,11 @@ impl WebRuntime {
             ("GET", "/ui/static/otc-ui.css") => {
                 http_response("200 OK", "text/css; charset=utf-8", OTC_UI_CSS)
             }
-            ("GET", "/ui/static/otc-api.js") => {
-                http_response("200 OK", "application/javascript; charset=utf-8", OTC_API_JS)
-            }
+            ("GET", "/ui/static/otc-api.js") => http_response(
+                "200 OK",
+                "application/javascript; charset=utf-8",
+                OTC_API_JS,
+            ),
             ("GET", "/ui/static/vendor/layui/css/layui.css") => {
                 http_response("200 OK", "text/css; charset=utf-8", LAYUI_CSS)
             }
@@ -712,12 +716,19 @@ impl WebRuntime {
             ("GET", "/api/public/players") => self.public_players(),
             ("GET", "/api/public/map") => self.public_map(),
             ("GET", "/api/public/metrics") => self.public_metrics(),
+            ("GET", "/api/public/cluster") => self.public_cluster(),
             ("POST", "/api/admin/login") => self.admin_login(&request.body),
-            ("GET", "/api/admin/overview") => self.with_admin(&request, |this| this.admin_overview()),
+            ("GET", "/api/admin/overview") => {
+                self.with_admin(&request, |this| this.admin_overview())
+            }
             ("GET", "/api/admin/events") => self.with_admin(&request, |this| this.admin_events()),
-            ("POST", "/api/admin/rcon") => self.with_admin(&request, |this| this.admin_rcon(&request.body)),
+            ("POST", "/api/admin/rcon") => {
+                self.with_admin(&request, |this| this.admin_rcon(&request.body))
+            }
             ("POST", "/api/admin/save") => self.with_admin(&request, |this| this.admin_save()),
-            ("POST", "/api/admin/broadcast") => self.with_admin(&request, |this| this.admin_broadcast(&request.body)),
+            ("POST", "/api/admin/broadcast") => {
+                self.with_admin(&request, |this| this.admin_broadcast(&request.body))
+            }
             ("POST", "/api/admin/restart") => self.with_admin(&request, |_| {
                 unsupported("restart requires an external process supervisor")
             }),
@@ -725,13 +736,17 @@ impl WebRuntime {
                 && request.path.starts_with("/api/admin/players/")
                 && request.path.ends_with("/kick") =>
             {
-                self.with_admin(&request, |this| this.admin_player_action(&request.path, "kick"))
+                self.with_admin(&request, |this| {
+                    this.admin_player_action(&request.path, "kick")
+                })
             }
             _ if request.method == "POST"
                 && request.path.starts_with("/api/admin/players/")
                 && request.path.ends_with("/ban") =>
             {
-                self.with_admin(&request, |this| this.admin_player_action(&request.path, "ban"))
+                self.with_admin(&request, |this| {
+                    this.admin_player_action(&request.path, "ban")
+                })
             }
             _ => http_json_error(
                 "404 Not Found",
@@ -766,7 +781,10 @@ impl WebRuntime {
     }
 
     fn public_players(&self) -> String {
-        http_json("200 OK", &json_ok(json!({ "players": self.game.live_clients() })))
+        http_json(
+            "200 OK",
+            &json_ok(json!({ "players": self.game.live_clients() })),
+        )
     }
 
     fn public_map(&self) -> String {
@@ -798,6 +816,23 @@ impl WebRuntime {
         http_json("200 OK", &json_ok(self.metrics.snapshot()))
     }
 
+    fn public_cluster(&self) -> String {
+        let body = match &self.cluster {
+            Some(cluster) => {
+                let (nodes, worlds) = cluster.directory().snapshot();
+                let local = cluster.local.lock().clone();
+                json_ok(json!({
+                    "enabled": true,
+                    "local": local,
+                    "nodes": nodes,
+                    "worlds": worlds,
+                }))
+            }
+            None => json_ok(json!({ "enabled": false, "nodes": [], "worlds": [] })),
+        };
+        http_json("200 OK", &body)
+    }
+
     fn admin_login(&self, body: &str) -> String {
         let password = json_field(body, "password").unwrap_or_default();
         if password != self.admin_password {
@@ -824,7 +859,11 @@ impl WebRuntime {
         if self.is_authorized(request) {
             handler(self)
         } else {
-            http_json_error("401 Unauthorized", "unauthorized", "missing or expired token")
+            http_json_error(
+                "401 Unauthorized",
+                "unauthorized",
+                "missing or expired token",
+            )
         }
     }
 
@@ -838,7 +877,9 @@ impl WebRuntime {
         let now = Utc::now();
         let mut tokens = self.admin.tokens.lock();
         tokens.retain(|_, expires_at| *expires_at > now);
-        tokens.get(token).is_some_and(|expires_at| *expires_at > now)
+        tokens
+            .get(token)
+            .is_some_and(|expires_at| *expires_at > now)
     }
 
     fn admin_overview(&self) -> String {
@@ -874,7 +915,10 @@ impl WebRuntime {
             return http_json_error("400 Bad Request", "bad_request", "command is required");
         }
         let result = self.handle_rcon(&command);
-        http_json("200 OK", &json_ok(json!({ "command": command, "result": result })))
+        http_json(
+            "200 OK",
+            &json_ok(json!({ "command": command, "result": result })),
+        )
     }
 
     fn admin_broadcast(&self, body: &str) -> String {
@@ -883,7 +927,10 @@ impl WebRuntime {
             return http_json_error("400 Bad Request", "bad_request", "message is required");
         }
         let sent = self.game.broadcast_chat(&message);
-        http_json("200 OK", &json_ok(json!({ "sent_to": sent, "message": message })))
+        http_json(
+            "200 OK",
+            &json_ok(json!({ "sent_to": sent, "message": message })),
+        )
     }
 
     fn admin_player_action(&self, path: &str, action: &str) -> String {
@@ -901,9 +948,16 @@ impl WebRuntime {
             _ => return http_json_error("400 Bad Request", "bad_request", "unknown action"),
         };
         if found {
-            http_json("200 OK", &json_ok(json!({ "action": action, "client_id": client_id })))
+            http_json(
+                "200 OK",
+                &json_ok(json!({ "action": action, "client_id": client_id })),
+            )
         } else {
-            http_json_error("404 Not Found", "not_found", format!("client {client_id} not found"))
+            http_json_error(
+                "404 Not Found",
+                "not_found",
+                format!("client {client_id} not found"),
+            )
         }
     }
 
@@ -942,7 +996,12 @@ impl WebRuntime {
             let rt = Runtime::new()?;
             rt.block_on(async {
                 store
-                    .put_bytes(instance_id, payload.as_bytes(), Some("admin".into()), "openttd")
+                    .put_bytes(
+                        instance_id,
+                        payload.as_bytes(),
+                        Some("admin".into()),
+                        "openttd",
+                    )
                     .await
             })
         })
@@ -956,7 +1015,11 @@ impl WebRuntime {
                 http_json("200 OK", &json_ok(meta))
             }
             Ok(Err(error)) => http_json_error("500 Internal Server Error", "save_failed", error),
-            Err(_) => http_json_error("500 Internal Server Error", "save_failed", "save worker panicked"),
+            Err(_) => http_json_error(
+                "500 Internal Server Error",
+                "save_failed",
+                "save worker panicked",
+            ),
         }
     }
 }
@@ -977,10 +1040,13 @@ async fn read_http_request(sock: &mut tokio::net::TcpStream) -> Result<HttpReque
             anyhow::bail!("request headers too large");
         }
     }
-    let header_end = find_header_end(&buf[..used]).ok_or_else(|| anyhow::anyhow!("missing headers"))?;
+    let header_end =
+        find_header_end(&buf[..used]).ok_or_else(|| anyhow::anyhow!("missing headers"))?;
     let header_text = String::from_utf8_lossy(&buf[..header_end]).to_string();
     let mut lines = header_text.split("\r\n");
-    let request_line = lines.next().ok_or_else(|| anyhow::anyhow!("missing request line"))?;
+    let request_line = lines
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("missing request line"))?;
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or_default().to_string();
     let path = parts
@@ -1008,8 +1074,16 @@ async fn read_http_request(sock: &mut tokio::net::TcpStream) -> Result<HttpReque
         }
         used += n;
     }
-    let body = String::from_utf8_lossy(&buf[body_start..body_start + content_length.min(used.saturating_sub(body_start))]).to_string();
-    Ok(HttpRequest { method, path, headers, body })
+    let body = String::from_utf8_lossy(
+        &buf[body_start..body_start + content_length.min(used.saturating_sub(body_start))],
+    )
+    .to_string();
+    Ok(HttpRequest {
+        method,
+        path,
+        headers,
+        body,
+    })
 }
 
 fn find_header_end(buf: &[u8]) -> Option<usize> {
@@ -1017,7 +1091,8 @@ fn find_header_end(buf: &[u8]) -> Option<usize> {
 }
 
 fn json_ok<T: Serialize>(data: T) -> String {
-    serde_json::to_string(&ApiEnvelope { ok: true, data }).unwrap_or_else(|_| "{\"ok\":false}".into())
+    serde_json::to_string(&ApiEnvelope { ok: true, data })
+        .unwrap_or_else(|_| "{\"ok\":false}".into())
 }
 
 fn json_field(body: &str, field: &str) -> Option<String> {
@@ -1029,7 +1104,11 @@ fn json_field(body: &str, field: &str) -> Option<String> {
 }
 
 fn json_body(response: &str) -> String {
-    response.split("\r\n\r\n").nth(1).unwrap_or("{}").to_string()
+    response
+        .split("\r\n\r\n")
+        .nth(1)
+        .unwrap_or("{}")
+        .to_string()
 }
 
 fn http_json(status: &str, body: &str) -> String {
@@ -1212,15 +1291,27 @@ mod web_runtime_tests {
         let eng = OtcEngine::start(cfg).unwrap();
         tokio::time::sleep(Duration::from_millis(150)).await;
 
-        let status = http_request(web_port, "GET /api/public/server HTTP/1.1\r\nHost: localhost\r\n\r\n").await;
+        let status = http_request(
+            web_port,
+            "GET /api/public/server HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        )
+        .await;
         assert!(status.contains("200 OK"), "{status}");
         assert!(status.contains("\"name\":\"Web Runtime Test\""), "{status}");
 
-        let players = http_request(web_port, "GET /api/public/players HTTP/1.1\r\nHost: localhost\r\n\r\n").await;
+        let players = http_request(
+            web_port,
+            "GET /api/public/players HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        )
+        .await;
         assert!(players.contains("200 OK"), "{players}");
         assert!(players.contains("\"players\""), "{players}");
 
-        let page = http_request(web_port, "GET /ui/server/ HTTP/1.1\r\nHost: localhost\r\n\r\n").await;
+        let page = http_request(
+            web_port,
+            "GET /ui/server/ HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        )
+        .await;
         assert!(page.contains("200 OK"), "{page}");
         assert!(page.contains("layui"), "{page}");
 
@@ -1251,7 +1342,10 @@ mod web_runtime_tests {
             ),
         )
         .await;
-        assert!(save.contains("200 OK") || save.contains("409 Conflict"), "{save}");
+        assert!(
+            save.contains("200 OK") || save.contains("409 Conflict"),
+            "{save}"
+        );
 
         eng.shutdown();
     }

@@ -57,7 +57,7 @@ pub enum PacketGameType {
 impl PacketGameType {
     pub fn from_u8(v: u8) -> Option<Self> {
         if v <= 43 {
-            Some(unsafe { std::mem::transmute(v) })
+            Some(unsafe { std::mem::transmute::<u8, PacketGameType>(v) })
         } else {
             None
         }
@@ -151,7 +151,7 @@ impl PacketBuilder {
     }
     pub fn finish(mut self) -> Result<Bytes, CodecError> {
         let size = self.buf.len();
-        if size > self.limit || size > TCP_MTU || size < PACKET_HEADER_BYTES {
+        if size > self.limit || !((PACKET_HEADER_BYTES..=TCP_MTU).contains(&size)) {
             return Err(CodecError::InvalidSize { size });
         }
         self.buf[0] = (size & 0xff) as u8;
@@ -191,7 +191,7 @@ impl PacketView {
             return Ok(None);
         }
         let size = u16::from_le_bytes([src[0], src[1]]) as usize;
-        if size < PACKET_HEADER_BYTES || size > TCP_MTU {
+        if !((PACKET_HEADER_BYTES..=TCP_MTU).contains(&size)) {
             return Err(CodecError::InvalidSize { size });
         }
         if src.len() < size {
@@ -302,7 +302,7 @@ impl PacketStream {
             return Ok(None);
         }
         let size = u16::from_le_bytes([self.buf[0], self.buf[1]]) as usize;
-        if size < PACKET_HEADER_BYTES || size > TCP_MTU {
+        if !((PACKET_HEADER_BYTES..=TCP_MTU).contains(&size)) {
             return Err(CodecError::InvalidSize { size });
         }
         if self.buf.len() < size {

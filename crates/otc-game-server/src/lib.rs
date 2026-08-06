@@ -1,7 +1,7 @@
 //! Game server runtime rewritten from network_server.h/cpp semantics.
 
 use anyhow::{anyhow, Result};
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use chrono::{DateTime, Utc};
 use dashmap::DashMap;
 use otc_command_bus::{CommandBus, CommandPacket};
@@ -62,8 +62,9 @@ pub enum GameEventKind {
 
 /// Control message sent to a client's writer task.
 enum ControlMsg {
-    /// Raw bytes to write to the socket (e.g. a chat packet).
-    Send(Vec<u8>),
+    /// Raw bytes to write to the socket (e.g. a chat packet). Uses `Bytes`
+    /// so the same packet can be fanned out to many clients with zero copies.
+    Send(Bytes),
     /// Close the connection (kick).
     Disconnect,
 }
@@ -267,22 +268,28 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
 
     /// Broadcast a chat message to all connected clients.
     /// Returns the number of clients the message was sent to.
+    ///
+    /// The packet is built once as `Bytes` and the same cheap-to-clone handle
+    /// is fanned out to every client — no per-client heap allocation.
     pub fn broadcast_chat(&self, message: &str) -> usize {
         // Build a ServerChat packet (type 0x05, action=CHAT, message)
         let mut pkt = PacketBuilder::new(PacketGameType::ServerChat);
         let _ = pkt.send_u8(4); // NETWORK_ACTION_CHAT = 4 (server chat)
         let _ = pkt.send_u8(0); // company from (0 = server)
         let _ = pkt.send_string(message);
-        let built = match pkt.finish() {
+        let built: Bytes = match pkt.finish() {
             Ok(b) => b,
             Err(_) => return 0,
         };
         let mut count = 0;
         for entry in self.client_control.iter() {
-            if entry.value().send(ControlMsg::Send(built.to_vec())).is_ok() {
+            // `built` is a Bytes handle — cloning it is O(1) (refcount bump),
+            // not a heap copy. This is the zero-copy fan-out path.
+            if entry.value().send(ControlMsg::Send(built.clone())).is_ok() {
                 count += 1;
             }
         }
+        self.metrics.broadcasts.fetch_add(1, Ordering::Relaxed);
         self.events.lock().push_back(GameEvent {
             kind: GameEventKind::ChatBroadcast,
             client_id: 0,
@@ -336,7 +343,11 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
     }
 
     pub fn live_clients(&self) -> Vec<LiveClientInfo> {
-        let mut clients: Vec<_> = self.clients.iter().map(|entry| entry.value().clone()).collect();
+        let mut clients: Vec<_> = self
+            .clients
+            .iter()
+            .map(|entry| entry.value().clone())
+            .collect();
         clients.sort_by_key(|client| client.id);
         clients
     }
@@ -454,7 +465,8 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
                     msg = control_rx.recv() => {
                         match msg {
                             Some(ControlMsg::Send(data)) => {
-                                let _ = sock.write_all(&data).await;
+                                // `data` is a Bytes handle; write_all takes &[u8].
+                                let _ = sock.write_all(data.as_ref()).await;
                             }
                             Some(ControlMsg::Disconnect) | None => break,
                         }
@@ -511,26 +523,27 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
         Ok(())
     }
 
-    async fn send_packet(
-        &self,
-        session: &mut ClientSession,
-        sock: &mut TcpStream,
-        type_and_payload: &[u8],
-    ) -> Result<()> {
+    /// Produce the actual wire bytes for a cleartext-framed packet
+    /// (`[size][type][payload]`).
+    ///
+    /// * Cleartext session → returns the frame as-is (cheap `Bytes` clone, no
+    ///   extra heap allocation).
+    /// * Encrypted session → seals `[type][payload]` into an independent
+    ///   `[size][mac][cipher]` frame so the receiver can decrypt each packet
+    ///   on its own. The encryption layer is itself length-prefixed, which is
+    ///   why map data must be sealed per-chunk (not as one big blob).
+    fn wire_bytes(&self, session: &mut ClientSession, framed: &Bytes) -> Result<Bytes> {
         if session.encrypted {
             let cipher = session
                 .send_cipher
                 .as_mut()
                 .ok_or_else(|| anyhow!("missing send cipher"))?;
-            let wire = seal_packet(cipher, type_and_payload);
-            self.send_plain(sock, &wire).await
+            if framed.len() < 3 {
+                return Err(anyhow!("short packet"));
+            }
+            Ok(Bytes::from(seal_packet(cipher, &framed[2..])))
         } else {
-            // type_and_payload already includes type byte; wrap with size
-            let total = 2 + type_and_payload.len();
-            let mut out = Vec::with_capacity(total);
-            out.extend_from_slice(&(total as u16).to_le_bytes());
-            out.extend_from_slice(type_and_payload);
-            self.send_plain(sock, &out).await
+            Ok(framed.clone())
         }
     }
 
@@ -540,15 +553,8 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
         sock: &mut TcpStream,
         packet: Bytes,
     ) -> Result<()> {
-        if session.encrypted {
-            // strip size header; seal type+payload
-            if packet.len() < 3 {
-                return Err(anyhow!("short packet"));
-            }
-            self.send_packet(session, sock, &packet[2..]).await
-        } else {
-            self.send_plain(sock, &packet).await
-        }
+        let wire = self.wire_bytes(session, &packet)?;
+        self.send_plain(sock, &wire).await
     }
 
     async fn dispatch(
@@ -710,6 +716,20 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
                 self.sim.on_command(&packet);
                 self.bus.lock().push_from_client(packet, self.frame());
                 self.metrics.commands.fetch_add(1, Ordering::Relaxed);
+
+                // Fan the command out to every other active client so they
+                // observe the same world mutation (OpenTTD command broadcast).
+                // Rebuild the framed packet from the parsed fields; this is the
+                // zero-copy `Bytes` path shared across all recipients.
+                let mut fwd = PacketBuilder::new(PacketGameType::ClientCommand);
+                fwd.send_u8(company)?;
+                fwd.send_u32(cmd)?;
+                fwd.send_u32(p1)?;
+                fwd.send_u32(p2)?;
+                fwd.send_bytes(&pkt.remaining_bytes())?;
+                if let Ok(wire) = fwd.finish() {
+                    self.broadcast_command(session.id, wire);
+                }
                 Ok(())
             }
             PacketGameType::ClientQuit | PacketGameType::ClientError => Ok(()),
@@ -735,14 +755,58 @@ impl<S: SimBackend + ?Sized> GameServer<S> {
             .await?;
         self.send_built(session, sock, build_server_map_size(map.len() as u32)?)
             .await?;
-        for chunk in map.chunks(1200) {
-            self.send_built(session, sock, build_server_map_data(chunk)?)
-                .await?;
+
+        // Zero-copy chunking + batched writes.
+        //
+        // `map` is a `Bytes` handle; `slice()` yields sub-views with O(1)
+        // refcount bumps (no heap copy of the map payload). Each chunk is
+        // framed into a `ServerMapData` packet, then accumulated into a 64 KiB
+        // write buffer so a multi-megabyte map is flushed with ~dozens of
+        // syscalls instead of thousands of per-chunk writes.
+        const MAP_CHUNK: usize = 1200; // fits within TCP_MTU after header
+        const WRITE_BATCH: usize = 64 * 1024;
+        let mut batch: BytesMut = BytesMut::with_capacity(WRITE_BATCH);
+        for chunk in map.chunks(MAP_CHUNK) {
+            let framed = build_server_map_data(chunk)?;
+            // `wire_bytes` returns the per-packet frame as-is for cleartext
+            // clients, or a freshly sealed frame for encrypted clients — both
+            // carry their own size prefix, so concatenating framed packets is
+            // safe for the streaming receiver.
+            let wire = self.wire_bytes(session, &framed)?;
+            batch.extend_from_slice(&wire);
+            if batch.len() >= WRITE_BATCH {
+                self.send_plain(sock, &batch).await?;
+                batch.clear();
+                batch.reserve(WRITE_BATCH);
+            }
         }
+        if !batch.is_empty() {
+            self.send_plain(sock, &batch).await?;
+        }
+
         self.send_built(session, sock, build_server_map_done()?)
             .await?;
         self.metrics.maps_sent.fetch_add(1, Ordering::Relaxed);
         Ok(())
+    }
+
+    /// Fan a command originating from `from_client` out to every other active
+    /// client. Used to replicate a player's command to all peers (the OpenTTD
+    /// "command broadcast" semantic) without re-encoding it per recipient.
+    ///
+    /// `packet` must be the already-framed wire bytes (size header + type +
+    /// payload). It is shared as a `Bytes` handle — cloning is O(1).
+    pub fn broadcast_command(&self, from_client: u32, packet: Bytes) -> usize {
+        let mut count = 0;
+        for entry in self.client_control.iter() {
+            if *entry.key() == from_client {
+                continue; // don't echo back to the originating client
+            }
+            if entry.value().send(ControlMsg::Send(packet.clone())).is_ok() {
+                count += 1;
+            }
+        }
+        count
     }
 }
 

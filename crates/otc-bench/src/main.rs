@@ -6,6 +6,7 @@ use otc_constants::OTC_NETWORK_REVISION;
 use otc_crypto::{open_packet, seal_packet, ClientAuthState};
 use otc_game_server::{GameServer, GameServerConfig, MockSim};
 use otc_proto_game::{PacketBuilder, PacketGameType, PacketStream, PacketView};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -24,6 +25,10 @@ struct Args {
     /// Use real X25519 + monocypher session crypto path
     #[arg(long)]
     crypto: bool,
+    /// Exercise the zero-copy broadcast paths (chat + command fan-out) against
+    /// a pool of `clients` live connections.
+    #[arg(long)]
+    broadcast: bool,
 }
 
 #[tokio::main]
@@ -117,6 +122,122 @@ async fn main() -> Result<()> {
         "metrics accepted={} maps_sent={} packets_tx={} bytes_tx={} auth_fail={}",
         m.connections_accepted, m.maps_sent, m.packets_tx, m.bytes_tx, m.auth_failures
     );
+
+    if args.broadcast {
+        bench_broadcast(server.clone(), addr, args.clients, args.rounds).await?;
+    }
+    Ok(())
+}
+
+/// Drive the zero-copy fan-out paths: spawn `clients` live mock connections,
+/// then measure how many chat broadcasts / command fan-outs can be dispatched
+/// per second. The packet is built once as a `Bytes` handle and cloned (O(1))
+/// to every recipient — this benchmark verifies that stays cheap at scale.
+async fn bench_broadcast(
+    server: Arc<GameServer<MockSim>>,
+    addr: SocketAddr,
+    clients: usize,
+    rounds: usize,
+) -> Result<()> {
+    // Spin up `clients` connections that complete the mock join and then keep
+    // draining the socket so the server's broadcast writer never blocks.
+    let mut client_tasks = Vec::new();
+    for _ in 0..clients {
+        client_tasks.push(tokio::spawn(stay_connected_client(addr)));
+    }
+    // Give the connections time to register in the server's control table.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let registered = server.metrics().snapshot().connections_active as usize;
+
+    // Build one framed command packet to fan out (size header + type + payload).
+    let mut fwd = PacketBuilder::new(PacketGameType::ClientCommand);
+    fwd.send_u8(0)?; // company
+    fwd.send_u32(1)?; // cmd
+    fwd.send_u32(0)?; // p1
+    fwd.send_u32(0)?; // p2
+    fwd.send_bytes(b"bench-command-tail")?;
+    let wire = fwd.finish()?;
+
+    let t0 = Instant::now();
+    let mut total_chat = 0usize;
+    let mut total_cmd = 0usize;
+    for _ in 0..rounds {
+        total_chat += server.broadcast_chat("benchmark broadcast message");
+        total_cmd += server.broadcast_command(0, wire.clone());
+    }
+    let elapsed = t0.elapsed();
+    let secs = elapsed.as_secs_f64().max(1e-9);
+    println!(
+        "broadcast_bench registered={}/{} rounds={} chat_sent={} cmd_sent={} wall_ms={:.2} \
+         chat_per_sec={:.1} cmd_per_sec={:.1}",
+        registered,
+        clients,
+        rounds,
+        total_chat,
+        total_cmd,
+        elapsed.as_secs_f64() * 1000.0,
+        total_chat as f64 / secs,
+        total_cmd as f64 / secs,
+    );
+
+    // Drain everything so the spawned clients disconnect cleanly.
+    for t in client_tasks {
+        t.abort();
+    }
+    Ok(())
+}
+
+/// Connect, complete the mock join (server streams map + frame), then keep
+/// draining the socket until the owning task is aborted. Holding the
+/// connection open keeps the server's per-client control channel registered so
+/// the broadcast benchmark has real recipients.
+async fn stay_connected_client(addr: SocketAddr) -> Result<()> {
+    let mut client = TcpStream::connect(addr).await?;
+    let mut p = PacketBuilder::new(PacketGameType::ClientJoin);
+    p.send_string(OTC_NETWORK_REVISION)?;
+    p.send_u32(0)?;
+    client.write_all(&p.finish()?).await?;
+
+    let mut buf = vec![0u8; 65536];
+    let mut stream = PacketStream::new();
+    // Phase 1: read until the server finishes sending the map + first frame.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if Instant::now() > deadline {
+            anyhow::bail!("join timeout");
+        }
+        let n = match tokio::time::timeout(Duration::from_millis(500), client.read(&mut buf)).await
+        {
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) => n,
+            Ok(Err(e)) => return Err(e.into()),
+            Err(_) => continue,
+        };
+        stream.push(&buf[..n]);
+        let mut done = false;
+        while let Some(pkt) = stream.next_packet()? {
+            if matches!(
+                pkt.packet_type(),
+                PacketGameType::ServerFrame | PacketGameType::ServerMapDone
+            ) {
+                done = true;
+            }
+        }
+        if done {
+            break;
+        }
+    }
+    // Phase 2: drain broadcast traffic until the task is aborted.
+    loop {
+        match tokio::time::timeout(Duration::from_millis(500), client.read(&mut buf)).await {
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) => {
+                stream.push(&buf[..n]);
+                while let Some(_) = stream.next_packet()? {}
+            }
+            Ok(Err(_)) | Err(_) => continue,
+        }
+    }
     Ok(())
 }
 

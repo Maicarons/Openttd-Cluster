@@ -145,6 +145,23 @@ pub extern "C" fn otc_server_init_ex(
     cfg.cluster_port = cluster_port;
     cfg.auto_frame_hz = None;
     cfg.cluster_seed = CLUSTER_SEED.lock().clone();
+
+    // Optional bind address override (e.g. "127.0.0.2" for same-machine
+    // multi-node testing). Defaults to "0.0.0.0" when unset.
+    if let Ok(addr) = std::env::var("OTC_BIND_ADDR") {
+        if !addr.is_empty() {
+            cfg.bind_addr = addr;
+        }
+    }
+    // Optional web console port override (default 9180). Set to 0 to disable.
+    if let Ok(wp) = std::env::var("OTC_WEB_PORT") {
+        match wp.parse::<u16>() {
+            Ok(0) => cfg.web_port = None,
+            Ok(p) => cfg.web_port = Some(p),
+            Err(_) => {}
+        }
+    }
+
     #[cfg(feature = "native-jgrpp")]
     {
         cfg.simulation_backend = SimulationBackend::NativeJgrpp;

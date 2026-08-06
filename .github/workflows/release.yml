@@ -10,59 +10,6 @@ permissions:
   contents: write
 
 jobs:
-  standalone:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            package_name: otc-standalone-windows-x86_64.zip
-            shell: pwsh
-          - os: ubuntu-24.04
-            package_name: otc-standalone-linux-x86_64.tar.gz
-            shell: bash
-    runs-on: ${{ matrix.os }}
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Build release binary
-        run: cargo build --locked --release -p otc-standalone
-
-      - name: Package Windows standalone server
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $dist = "dist\otc-standalone-windows-x86_64"
-          New-Item -ItemType Directory -Force -Path $dist | Out-Null
-          Copy-Item "target\release\otc-standalone.exe" $dist
-          Copy-Item "README.md" $dist
-          Copy-Item "COPYING.md" $dist
-          Compress-Archive -Path "$dist\*" -DestinationPath "dist\otc-standalone-windows-x86_64.zip" -Force
-
-      - name: Package Linux standalone server
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          dist="dist/otc-standalone-linux-x86_64"
-          mkdir -p "$dist"
-          cp target/release/otc-standalone "$dist/"
-          cp README.md "$dist/"
-          cp COPYING.md "$dist/"
-          tar -C dist -czf dist/otc-standalone-linux-x86_64.tar.gz otc-standalone-linux-x86_64
-
-      - name: Upload packaged artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.package_name }}
-          path: dist/${{ matrix.package_name }}
-          if-no-files-found: error
-
   jgrpp-windows:
     runs-on: windows-latest
 
@@ -84,15 +31,16 @@ jobs:
         uses: ammaraskar/msvc-problem-matcher@master
 
       - name: Clone JGRPP baseline
-        shell: pwsh
+        shell: bash
         run: |
-          git clone https://github.com/JGRennison/OpenTTD-patches.git refs/jgrpp
+          git clone --depth 1 https://github.com/JGRennison/OpenTTD-patches.git refs/jgrpp
           git -C refs/jgrpp fetch --tags origin
+          git -C refs/jgrpp checkout jgrpp-0.73.0
 
-      - name: Apply OTC JGRPP patches
+      - name: Prepare patched fork source
         shell: pwsh
         run: |
-          powershell -ExecutionPolicy Bypass -File scripts/prepare_jgrpp_otc_client.ps1 -Source refs/jgrpp -Destination target/jgrpp-otc-client
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare_otc_fork.ps1
 
       - name: Configure MSVC for host tools
         uses: ilammy/msvc-dev-cmd@v1
@@ -105,7 +53,7 @@ jobs:
           set -euo pipefail
           mkdir -p target/jgrpp-host-tools
           cd target/jgrpp-host-tools
-          cmake "$GITHUB_WORKSPACE/target/jgrpp-otc-client" \
+          cmake "$GITHUB_WORKSPACE/target/jgrpp-otc-msvc-20260722193538" \
             -GNinja \
             -DOPTION_TOOLS_ONLY=ON \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo
@@ -121,9 +69,9 @@ jobs:
         run: |
           set -euo pipefail
           export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="$(cygpath -w "${VCToolsInstallDir}/bin/HostX64/x64/link.exe")"
-          mkdir -p target/jgrpp-otc-client-build
-          cd target/jgrpp-otc-client-build
-          cmake "$GITHUB_WORKSPACE/target/jgrpp-otc-client" \
+          mkdir -p target/jgrpp-otc-build
+          cd target/jgrpp-otc-build
+          cmake "$GITHUB_WORKSPACE/target/jgrpp-otc-msvc-20260722193538" \
             -GNinja \
             -DVCPKG_TARGET_TRIPLET=x64-windows-static \
             -DCMAKE_TOOLCHAIN_FILE="${{ steps.vcpkg.outputs.vcpkg-cmake }}" \
@@ -138,7 +86,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cd target/jgrpp-otc-client-build
+          cd target/jgrpp-otc-build
           cpack -G ZIP
           rm -f bundles/*.sha256
           mkdir -p "$GITHUB_WORKSPACE/dist"
@@ -154,7 +102,6 @@ jobs:
 
   publish:
     needs:
-      - standalone
       - jgrpp-windows
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
