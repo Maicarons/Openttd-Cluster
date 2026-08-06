@@ -28,7 +28,7 @@ The fork's source of truth is two parts:
 | Path | Role |
 |------|------|
 | `refs/jgrpp/` | Pristine upstream JGRPP v0.73.0 (reference, git-ignored) |
-| `patches/jgrpp-0.73.0/` | The 5 OTC patches that turn JGRPP into `otc` (revision handshake, snapshot bridge, raw command bridge, FFI host integration, version metadata) |
+| `patches/jgrpp-0.73.0/` | The 6 OTC patches that turn JGRPP into `otc` (revision handshake, snapshot bridge, raw command bridge, FFI host integration, version metadata, vanilla native server compat) |
 
 `scripts/prepare_otc_fork.ps1` applies the patches onto a copy of `refs/jgrpp` to
 produce the build source; `scripts/build_native_otc.bat` compiles it (MSVC) with
@@ -48,10 +48,12 @@ Output: `target\jgrpp-otc-build\openttd.exe` — the single client+server binary
 ## Run
 
 ```bat
-# dedicated server
+# dedicated server (starts both native :3979 and OTC :3989 game listeners)
 target\jgrpp-otc-build\openttd.exe -D -c openttd.cfg
-# GUI client (connect from the menu, or directly:)
+# GUI client — connect to native JGRPP port (stock-compatible)
 target\jgrpp-otc-build\openttd.exe -n localhost:3979
+# GUI client — connect to OTC protocol port
+target\jgrpp-otc-build\openttd.exe -n localhost:3989
 ```
 
 See [`client/README.md`](client/README.md) for the packaged client launcher.
@@ -64,13 +66,20 @@ at server start:
 
 | Variable | Default | Effect |
 |----------|---------|--------|
-| `OTC_GAME_PORT` | `3979` | OTC game protocol port (clients connect here) |
+| `OTC_GAME_PORT` | `3989` | OTC game protocol port (OTC-protocol clients connect here) |
 | `OTC_ADMIN_PORT` | `3977` | Admin v3 / RCON port |
 | `OTC_METRICS_PORT` | `9100` | Prometheus metrics HTTP (`/metrics`, `/json`, `/health`). Set to `0` to disable |
 | `OTC_CLUSTER` | `0` (off) | Set `1` to enable the multi-node cluster fabric |
 | `OTC_CLUSTER_PORT` | `7900` | Cluster gossip/bind port (used when `OTC_CLUSTER=1`) |
 | `OTC_CLUSTER_SEED` | _(unset)_ | Seed node address (`host:port`) to join on startup (e.g. `127.0.0.1:7900`) |
 | `OTC_SNAPSHOT_DIR` | _(unset)_ | Enable the snapshot store by pointing at a writable directory |
+
+> **Dual-stack ports:** The fork binary listens on **two game ports** simultaneously:
+> - **3979** — native JGRPP server (accepts stock JGRPP 0.73.0 clients via the vanilla protocol)
+> - **3989** — Rust OTC game server (accepts OTC-protocol clients; controlled by `OTC_GAME_PORT`)
+>
+> This means stock JGRPP clients connect to `:3979` as usual, while OTC-aware clients
+> connect to `:3989`. Both share the same game simulation running in the single binary.
 
 Example — dedicated server with metrics + cluster + snapshot store:
 

@@ -55,6 +55,7 @@ otc-ffi = { path = "crates/otc-ffi" }
 otc-engine = { path = "crates/otc-engine" }
 
 # Tooling / entry points
+otc-bench = { path = "crates/otc-bench" }
 otc-link-smoke = { path = "crates/otc-link-smoke" }
 otc-jgrpp-bridge = { path = "crates/otc-jgrpp-bridge" }
 

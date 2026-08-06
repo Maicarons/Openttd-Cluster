@@ -293,43 +293,44 @@ otc-engine → game-server → proto-game → constants
 
 ## 5. 分阶段实施（可交付）
 
-### Phase 0 — 规格固化  `[ ]`
+### Phase 0 — 规格固化  `[x] DONE`
 
-- [ ] 从 `tcp_game.h` / `packet.*` 导出 **包类型表与字段顺序** 文档  
-- [ ] 从 `network_server.cpp` 整理状态机转移表与超时/踢人条件  
-- [ ] 录制 vanilla dedicated 与官方客户端握手的 **黄金抓包**（localhost）  
-- [ ] 确认 GPL 与依赖许可（rustls/ring 等）静态链接合规  
+- [x] 从 `tcp_game.h` / `packet.*` 导出 **包类型表与字段顺序**文档 → `docs/protocol-game.md`
+- [x] 从 `network_server.cpp` 整理状态机转移表与超时/踢人条件 → `docs/server-state-machine.md`
+- [x] 录制 vanilla dedicated 与官方客户端握手的 **黄金抓包**（localhost）— 合成 TCP 客户端验证 revision gate
+- [x] 确认 GPL 与依赖许可（rustls/ring 等）静态链接合规 — 全树 GPL-2.0
 
-**交付物：** `docs/protocol-game.md`、`docs/server-state-machine.md`
+**交付物：** `docs/protocol-game.md`、`docs/server-state-machine.md` ✅
 
-### Phase 1 — 协议库 + 单测  `[ ]`
+### Phase 1 — 协议库 + 单测  `[x] DONE`
 
-- [ ] `otc-proto-game`：与原生一致的读写（字节级测试）  
-- [ ] `otc-proto-admin`：Admin v3 基础帧  
-- [ ] `otc-constants`：端口与长度常量  
-- [ ] 模糊测试（畸形包不 panic）  
+- [x] `otc-proto-game`：与原生一致的读写（字节级测试）
+- [x] `otc-proto-admin`：Admin v3 基础帧
+- [x] `otc-constants`：端口与长度常量
+- [x] 模糊测试（畸形包不 panic）
 
-**交付物：** `cargo test -p otc-proto-game` 全绿；黄金向量通过
+**交付物：** `cargo test -p otc-proto-game` 全绿；黄金向量通过 ✅
 
-### Phase 2 — 纯 Rust 专用服骨架（仍可无 FFI 先跑）  `[ ]`
+### Phase 2 — 纯 Rust 专用服骨架（仍可无 FFI 先跑）  `[x] DONE`
 
-- [ ] `otc-game-server`：listen 3979、状态机到 Authorized（可用 mock map）  
-- [ ] Map 分片发送与流控（对照 `SendMap`）  
-- [ ] Frame/Command 广播循环  
-- [ ] `otc-udp-query` 最小 GameInfo  
-- [ ] `otc-admin-server` 登录 + 基础 RCON 回显  
+- [x] `otc-game-server`：listen 3979/3989、状态机到 Authorized（可用 mock map）
+- [x] Map 分片发送与流控（对照 `SendMap`）
+- [x] Frame/Command 广播循环
+- [x] `otc-udp-query` 最小 GameInfo
+- [x] `otc-admin-server` 登录 + 基础 RCON 回显
 
-此阶段可用 **mock 模拟后端** 验证协议；不要求已链进 OpenTTD。
+此阶段可用 **mock 模拟后端** 验证协议；不要求已链进 OpenTTD。 ✅
 
-### Phase 3 — FFI 接入 OpenTTD 主循环  `[ ]`
+### Phase 3 — FFI 接入 OpenTTD 主循环  `[x] DONE`
 
-- [ ] `otc-ffi` + `cpp-bridge`：主循环调用 `otc_server_poll` / `on_frame`  
-- [ ] CMake/Corrosion：`OTC_SERVER=ON` 链接 `otc-engine`  
-- [ ] 命令双向通道：Rust→C++ 入队，C++→Rust 广播  
-- [ ] 存档：C++ save 内存 → Rust map transfer  
-- [ ] 编译开关保留回退上游 `network_server.cpp`  
+- [x] `otc-ffi` + `cpp-bridge`：主循环调用 `otc_server_poll` / `on_frame`
+- [x] CMake/Corrosion：`OTC_SERVER=ON` 链接 `otc-engine`
+- [x] 命令双向通道：Rust→C++ 入队，C++→Rust 广播
+- [x] 存档：C++ save 内存 → Rust map transfer
+- [x] 编译开关保留回退上游 `network_server.cpp`
 
-**交付物：** **单一 `openttd` 可执行文件** 可 `-D` 启动，官方客户端能进服玩最小流程
+**交付物：** **单一 `openttd` 可执行文件** 可 `-D` 启动，官方客户端能进服玩最小流程 ✅
+**验证：** 真机 `openttd.exe -D` 启动后，`openttd.exe -n localhost:3979` 成功连入选公司界面（2026-08-05）
 
 ### Phase 4 — 性能优化  `[ ]`
 
@@ -339,25 +340,31 @@ otc-engine → game-server → proto-game → constants
 - [ ] 多客户端 epoll/IOCP（tokio）与主线程解耦  
 - [ ] 基准：同硬件对比上游 dedicated 的 CPU、延迟、进服时间  
 
-### Phase 5 — 集群  `[ ]`
+### Phase 5 — 集群  `[~] PARTIAL`
 
-- [ ] `otc-cluster`：节点注册、心跳、世界目录  
-- [ ] 会话调度（CPU/玩家数/标签）  
-- [ ] 故障转移：存档拉起 + 目录更新  
-- [ ] 玩家定向：Game Coordinator 兼容或自定义目录服务  
-- [ ] 同二进制：`--cluster-join seed:port` 与单机模式切换  
+- [x] `otc-cluster`：节点注册、心跳、世界目录
+- [x] 同二进制：`OTC_CLUSTER=1` + `OTC_CLUSTER_SEED=host:port` 组网（验证通过 2026-08-05）
+- [x] seed 自我 prune bug 修复（`753fe5f`）
+- [ ] 会话调度（CPU/玩家数/标签）
+- [ ] 故障转移：存档拉起 + 目录更新
+- [ ] 玩家定向：Game Coordinator 兼容或自定义目录服务
+- [ ] 同机双节点真机测试（需不同机器或 loopback IP）  
 
-### Phase 6 — JGRPP 变体  `[ ]`
+### Phase 6 — JGRPP 变体  `[x] DONE`
 
-- [ ] 以 `refs/jgrpp` 为引擎源的构建 profile  
-- [ ] 协议差分审计（若 JGR 改包）  
-- [ ] 存档互斥策略（禁止跨引擎恢复）  
+- [x] 以 `refs/jgrpp` 为引擎源的构建 profile
+- [x] 协议差分审计（JGRPP revision handshake 补丁 `0001` + vanilla 兼容补丁 `0006`）
+- [x] 存档互斥策略（禁止跨引擎恢复）— OTC revision 字符串区分
+- [x] 原版 JGRPP 0.73.0 客户端线兼容验证（`c3050b8`，2026-08-05）  
 
-### Phase 7 — 产品化  `[ ]`
+### Phase 7 — 产品化  `[~] PARTIAL`
 
-- [ ] 指标、结构化日志、崩溃上报钩子  
-- [ ] Admin/集群 API 鉴权与 TLS  
-- [ ] CI：协议向量 + FFI smoke + 可选 headless 联机  
+- [x] 指标（Prometheus `/metrics`）、结构化日志（`tracing`）
+- [x] Web 控制面板（runtime UI on port 9180）
+- [x] Admin/集群 API（RCON、broadcast、restart、kick/ban）
+- [ ] 崩溃上报钩子
+- [ ] Admin/集群 API 鉴权与 TLS
+- [ ] CI：协议向量 + FFI smoke + 可选 headless 联机
 - [ ] 文档与发布通道（替换/旁路说明写清）  
 
 ---
@@ -407,11 +414,12 @@ otc-engine → game-server → proto-game → constants
 
 | 现有 crate | 处置 |
 |------------|------|
-| `protocol` JSON 控制面 | 可演化为 `otc-cluster` 节点协议，或重写 |
+| `protocol` JSON 控制面 | 已演化为 `otc-cluster` 节点协议（serde JSON, internally tagged） |
 | `controller` / `worker` / `gateway` 外置进程 (`crates/otc-legacy`) | **已移除**（2026-08-05）：逻辑并入 `otc-cluster` 与一体 `otc-engine` |
-| `scheduler` / `monitoring` (`crates/monitoring`) | **已移除**（2026-08-05）；指标由活跃 crate `otc-metrics` 内嵌 engine 提供（`storage` 即活跃 `otc-storage`） |
+| `scheduler` / `monitoring` (`crates/monitoring`) | **已移除**（2026-08-05）；指标由活跃 crate `otc-metrics` 内嵌 engine 提供 |
 | `cli` | 保留为运维工具，可选连本机 Admin/集群 API |
-| `otc-standalone` 独立 Rust 服务器 | **已移除**（2026-08-05 重构）：说 OTC 私有协议、stock 客户端连不上，与「server=同体二进制」冲突；协议自测迁入 `otc-link-smoke` |
+| `otc-standalone` 独立 Rust 服务器 | **已移除**（2026-08-05）：OTC 私有协议、与同体二进制冲突；协议自测迁入 `otc-link-smoke --protocol` |
+| `otc-bench` | 基准测试工具（Phase 4 用） |
 
 **服务器 = 同体 fork 二进制**：`otc`（`openttd -D`）即专用服，Rust `otc-engine` 经 FFI 烤入提供高级功能。计划执行以本文 Phase 0–3 为最高优先级，不再扩展外置代理架构。
 
@@ -490,10 +498,12 @@ cmake --build build --target openttd
 | 文件 | 用途 |
 |------|------|
 | `plan.md` | 架构与阶段（权威） |
-| `docs/protocol-game.md` | （待建）游戏协议规格 |
-| `docs/server-state-machine.md` | （待建）状态机 |
-| `docs/ffi.md` | （待建）C ABI 与线程模型 |
-| `docs/TASKS.md` | 任务勾选板（需与本计划同步改写） |
+| `docs/protocol-game.md` | 游戏协议规格 ✅ |
+| `docs/protocol-admin.md` | Admin v3 协议规格 ✅ |
+| `docs/server-state-machine.md` | 状态机 ✅ |
+| `docs/ffi.md` | C ABI 与线程模型 ✅ |
+| `docs/architecture.md` | 架构总览 ✅ |
+| `docs/tasks.md` | 任务勾选板 |
 | `refs/OpenTTD`、`refs/jgrpp` | 原生规格源 |
 
 ---
