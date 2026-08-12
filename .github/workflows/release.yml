@@ -94,7 +94,7 @@ jobs:
           cp "$package" "$GITHUB_WORKSPACE/dist/openttd-jgrpp-0.73.0-otc-0.3.0-windows-x86_64.zip"
 
       - name: Upload patched JGRPP artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: openttd-jgrpp-0.73.0-otc-0.3.0-windows-x86_64.zip
           path: dist/openttd-jgrpp-0.73.0-otc-0.3.0-windows-x86_64.zip
